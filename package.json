@@ -1,6 +1,6 @@
 {
   "name": "dsh-voice-input",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Voice input for DeepSeek Harness: record, review, and insert the transcript into the draft. Works with xAI Grok STT streaming or any OpenAI-compatible transcription endpoint.",
   "icon": "./icon.svg",
   "author": "Alex Naletko",
@@ -41,5 +41,9 @@
         "@deepseek-ai/dsh-client-ui-conversation"
       ]
     }
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.0-rc.1 <0.3.0"
   }
 }

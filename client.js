@@ -1131,7 +1131,8 @@ window.__ModuleLoader__.load({
       const { mode, peaks, analyserRef, playbackState, playbackCurrentTime, recordSeconds, statusMsg } = view;
 
       const discard = { icon: IconClose, title: 'Discard recording', onClick: view.cleanupAll };
-      const send = { icon: IconArrowUp, title: 'Transcribe and insert', onClick: view.sendRecording, kind: 'send' };
+      const insert = { icon: IconStop, title: 'Transcribe and insert', onClick: view.insertRecording, kind: 'stop' };
+      const send = { icon: IconArrowUp, title: 'Transcribe and send', onClick: view.sendRecording, kind: 'send' };
 
       if (mode === 'recording') {
         return h(WaveStrip, {
@@ -1140,7 +1141,7 @@ window.__ModuleLoader__.load({
           leading: discard,
           actions: [
             { icon: IconPause, title: 'Pause recording', onClick: view.pauseRecording, kind: 'quiet' },
-            { icon: IconStop, title: 'Finish and review', onClick: view.stopRecordingToReview, kind: 'stop' },
+            insert,
             send
           ]
         });
@@ -1153,7 +1154,7 @@ window.__ModuleLoader__.load({
           leading: discard,
           actions: [
             { icon: IconPlay, title: 'Resume recording', onClick: view.resumeRecording, kind: 'quiet' },
-            { icon: IconStop, title: 'Finish and review', onClick: view.stopRecordingToReview, kind: 'stop' },
+            insert,
             send
           ]
         });
@@ -1168,6 +1169,7 @@ window.__ModuleLoader__.load({
             playbackState === 'playing'
               ? { icon: IconPause, title: 'Pause playback', onClick: view.pauseAudio, kind: 'quiet' }
               : { icon: IconPlay, title: 'Play recording', onClick: view.playAudio, kind: 'quiet' },
+            insert,
             send
           ]
         });
@@ -1267,7 +1269,7 @@ window.__ModuleLoader__.load({
           statusMsg,
           pauseRecording,
           resumeRecording,
-          stopRecordingToReview,
+          insertRecording,
           playAudio,
           pauseAudio,
           sendRecording,
@@ -1480,37 +1482,6 @@ window.__ModuleLoader__.load({
         }
       };
 
-      // Stop Recording and switch to Review mode
-      const stopRecordingToReview = () => {
-        if (timerRef.current) {
-          clearInterval(timerRef.current);
-          timerRef.current = null;
-        }
-
-        const recorder = mediaRecorderRef.current;
-        if (!recorder) return;
-
-        recorder.onstop = () => {
-          const rawMime = recorder.mimeType || 'audio/webm';
-          const blob = new Blob(recordedChunksRef.current, { type: rawMime });
-          setAudioBlob(blob);
-          const url = URL.createObjectURL(blob);
-          setAudioUrl(url);
-          if (mediaStreamRef.current) {
-            mediaStreamRef.current.getTracks().forEach(t => t.stop());
-            mediaStreamRef.current = null;
-          }
-          detachMeter();
-          setMode('review');
-
-          measurePeaks(blob);
-        };
-
-        if (recorder.state !== 'inactive') {
-          recorder.stop();
-        }
-      };
-
       // Playback audio
       const playAudio = () => {
         if (!audioUrl) return;
@@ -1567,8 +1538,10 @@ window.__ModuleLoader__.load({
         }
       };
 
-      // Send recording to backend proxy
-      const sendRecording = async () => {
+      // Send recording to backend proxy. `sendAfterInsert` chooses between the
+      // stop button (insert into the draft for review before sending) and the
+      // arrow button (insert and submit the message right away).
+      const finishRecording = async (sendAfterInsert) => {
         cleanupAudioPlayer();
         setErrorMsg('');
         setIsPermissionError(false);
@@ -1609,6 +1582,12 @@ window.__ModuleLoader__.load({
           setMode('idle');
           return;
         }
+
+        // Keep the recording playable if transcription fails and Review opens.
+        try {
+          if (audioUrl) URL.revokeObjectURL(audioUrl);
+          setAudioUrl(URL.createObjectURL(blobToSend));
+        } catch (e) {}
 
         try {
           setStatusMsg('Converting audio to WAV...');
@@ -1665,18 +1644,35 @@ window.__ModuleLoader__.load({
             }
           }
 
-          setStatusMsg(`✓ Transcribed: "${transcribedText.slice(0, 30)}${transcribedText.length > 30 ? '...' : ''}"`);
+          if (!inserted) {
+            throw new Error('Could not insert the transcript into the composer');
+          }
+
+          if (sendAfterInsert) {
+            if (!inputActions || typeof inputActions.submit !== 'function') {
+              throw new Error('This DSH version does not allow sending from the voice bar');
+            }
+            // Let the editor publish the inserted draft before submitting it.
+            await new Promise(resolve => setTimeout(resolve, 0));
+            inputActions.submit();
+          }
+
+          const action = sendAfterInsert ? 'Sent' : 'Inserted';
+          setStatusMsg(`✓ ${action}: "${transcribedText.slice(0, 30)}${transcribedText.length > 30 ? '...' : ''}"`);
           setMode('success');
 
           setTimeout(() => {
             cleanupAll();
           }, 2000);
         } catch (err) {
-          console.error('[voice-recorder] Send failed', err);
-          setErrorMsg('Transcription failed: ' + (err.message || String(err)));
+          console.error('[voice-recorder] Transcription failed', err);
+          setErrorMsg('Voice input failed: ' + (err.message || String(err)));
           setMode('review');
         }
       };
+
+      const insertRecording = () => finishRecording(false);
+      const sendRecording = () => finishRecording(true);
 
       // Settings modal
       const openSettings = () => {

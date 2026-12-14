@@ -10,10 +10,10 @@ A feature-rich, high-performance voice recording and transcription plugin for **
 - **One-Click Recording**: Click the microphone icon to begin recording audio immediately.
 - **Real-time Recording Timer**: Live elapsed time counter (`MM:SS`) with a visual recording indicator.
 - **Pause & Resume**: Pause recording anytime, and resume right from where you stopped.
-- **Audio Playback & Review**: Listen to what you recorded before sending. Includes Play, Pause Playback, and Stop Playback controls.
+- **Audio Playback & Review**: If transcription fails, the recording stays available with Play, Pause Playback, and Stop Playback controls.
 - **Discard / Cancel**: Discard the recording at any stage with a single click.
-- **Direct Send**: Click **Send** while recording or during review. The audio is converted to standard 16kHz mono WAV in the browser and forwarded to your configured provider.
-- **Auto Draft Insertion**: Transcribed text is automatically inserted directly into your conversation draft.
+- **Insert or Send**: The ringed stop button transcribes the recording and inserts the text into your conversation draft, ready for review before you send it. The blue arrow button transcribes, inserts, and sends the message immediately. The audio is converted to standard 16kHz mono WAV in the browser and forwarded to your configured provider.
+- **Draft Insertion**: Transcribed text is inserted at the current cursor position without discarding what you already typed.
 - **Custom Provider & Model Settings**:
   - Easily configure your **Provider API Base URL**, **API Key**, and **Model ID** directly from the UI via the ⚙ (gear) icon.
   - Includes a Show/Hide toggle for the API key.
@@ -166,8 +166,9 @@ against the `upstream` remote shows exactly what changed.
      `AnalyserNode` (routed through a muted gain node, so nothing is monitored
      audibly). Bars are 2 px wide with a 3 px gap, newest at the right edge, so
      silence shows the dotted baseline of the reference; brightness tracks
-     amplitude. Controls: X discards, pause, a ringed stop ends the recording,
-     the blue arrow transcribes and inserts.
+     amplitude. Controls: X discards, pause, the ringed stop transcribes and
+     inserts into the draft (review it, then send yourself), the blue arrow
+     transcribes, inserts and sends the message at once.
    - *Paused* shows the shape recorded so far, measured by decoding the partial
      recording (`measurePeaks`).
    - *Review* shows the whole recording with a playhead; the part already played
@@ -191,6 +192,7 @@ credential:
 
 ```
 node test/settings-check.mjs   # slots, composer, bar structure, form styling, render
+node test/actions-check.mjs    # stop inserts only; arrow inserts and submits
 node test/stream-check.mjs     # streaming parsing, replaying the captured xAI events
 node test/metadata-check.mjs   # the card's title, description and icon contract
 ```
@@ -209,4 +211,3 @@ WebP, and at most 256 KiB; `test/metadata-check.mjs` guards the whole contract.
 Current metadata: title **Voice Input by Alex Naletko**, a one-line description of
 what the plugin does, and `icon.svg` (a blue waveform). `locale/ru.json` carries
 the Russian translation, which the UI uses when its language is Russian.
-

@@ -97,6 +97,7 @@ check("form renders without throwing", rendered !== undefined);
 for (const label of ["Provider API Base URL", "API Key", "Model ID"]) {
 	check(`form shows ${label}`, tree.text.includes(label));
 }
+check("form shows the live dictation switch", tree.text.includes("Live dictation while recording"));
 
 // The form uses the plugin's own DSH-styled field classes, not the old modal ones.
 const formElements = [];
@@ -107,6 +108,8 @@ const formElements = [];
 	for (const child of node.children ?? []) walkForm(child);
 })(rendered);
 const formClasses = formElements.map((element) => element.props.className).filter(Boolean);
+const liveToggle = formElements.find((element) => element.props.className === "dsh-vr-toggle-input" && element.props.type === "checkbox");
+check("live dictation is on by default", liveToggle !== undefined && liveToggle.props.checked === true);
 check("form is a dsh-vr-form container", formClasses.includes("dsh-vr-form"), formClasses.slice(0, 6).join(" | "));
 check("each field uses the styled input", formClasses.filter((name) => name === "dsh-vr-field-input").length === 3, String(formClasses.filter((name) => name === "dsh-vr-field-input").length));
 check("the old modal classes are gone from the form", !formClasses.some((name) => /dsh-vr-input|dsh-vr-modal-btn/.test(name)), formClasses.join(" | "));
@@ -120,7 +123,9 @@ check("send path no longer uses the stale state copy", /const latest = loadSaved
 console.log("voice bar");
 const barSlot = registrations.find((entry) => entry.slot.name === "conversation.input.overlay");
 check("bar registers over the composer input", barSlot !== undefined && barSlot.slot.id === "voice-input-bar");
-check("bar is no longer rendered beside Send", !/h\(WaveStrip/.test(source.slice(source.indexOf("return h('div', { className: 'dsh-vr-container' }"))));
+check("the overlay capsule is suppressed while live dictation owns the editor", /!view\.live/.test(source));
+check("live dictation uses an inline control bar, not the overlay capsule", /inline: true/.test(source) && /dsh-vr-live-inline/.test(source));
+check("only live capture expands the toolbar; the overlay replaces the input otherwise", /liveCapture && \(mode === 'recording' \|\| mode === 'recording_paused'\)/.test(source) && /onActiveChange\(liveToolbarActive\)/.test(source));
 check("recording hands its view to the bar", /recorderView\.publish\(\{/.test(source));
 check("the wave is drawn on a canvas", /className: 'dsh-vr-bar-wave'/.test(source) && /getContext\('2d'\)/.test(source));
 check("the live wave follows an analyser", /createAnalyser\(\)/.test(source) && /getByteTimeDomainData/.test(source));

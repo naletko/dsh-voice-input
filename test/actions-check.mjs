@@ -66,8 +66,13 @@ class FakeFileReader {
 }
 
 const fetchCalls = [];
-globalThis.fetch = (url) => {
+let fetchHandler = null;
+globalThis.fetch = (url, options = {}) => {
 	fetchCalls.push(String(url));
+	if (fetchHandler) {
+		const handled = fetchHandler(String(url), options);
+		if (handled !== undefined) return Promise.resolve(handled);
+	}
 	if (String(url).includes("/transcribe")) {
 		return Promise.resolve({
 			ok: true,
@@ -78,6 +83,35 @@ globalThis.fetch = (url) => {
 	// The settings fetch on mount stays pending: the test wants no extra renders.
 	return new Promise(() => {});
 };
+
+/*
+ * Minimal Web Audio surface for the live-dictation scenario. The code under
+ * test creates a 16 kHz context with a ScriptProcessor; the test drives
+ * `processor.onaudioprocess` by hand with a frame of float samples, exactly as
+ * Chromium would after the microphone delivers one buffer.
+ */
+const audioContexts = [];
+class FakeAudioContext {
+	constructor(options = {}) {
+		this.sampleRate = options.sampleRate || 48000;
+		this.state = "running";
+		this.destination = {};
+		this.connections = [];
+		this.analyser = { fftSize: 1024, smoothingTimeConstant: 0, connect: () => {}, getByteTimeDomainData: () => {} };
+		this.processor = null;
+		audioContexts.push(this);
+		globalThis.__lastAudioContext = this;
+	}
+	createMediaStreamSource() { return { connect: () => {}, disconnect: () => {} }; }
+	createAnalyser() { return this.analyser; }
+	createGain() { return { gain: { value: 1 }, connect: () => {}, disconnect: () => {} }; }
+	createScriptProcessor() {
+		this.processor = { onaudioprocess: null, connect: () => {}, disconnect: () => {} };
+		return this.processor;
+	}
+	resume() { return Promise.resolve(); }
+	close() { this.state = "closed"; return Promise.resolve(); }
+}
 
 globalThis.MediaRecorder = FakeMediaRecorder;
 globalThis.FileReader = FakeFileReader;
@@ -92,6 +126,7 @@ Object.defineProperty(globalThis, "navigator", {
 
 globalThis.window = {
 	localStorage: { getItem: () => null, setItem: () => {} },
+	AudioContext: FakeAudioContext,
 	addEventListener() {},
 	removeEventListener() {},
 	matchMedia: () => ({ matches: false }),
@@ -336,6 +371,251 @@ async function runScenario(label, actionTitle) {
 console.log("voice bar actions");
 await runScenario("insert", "Transcribe and insert");
 await runScenario("send", "Transcribe and send");
+
+/* ---------------------------------------------------------------- live dictation */
+
+async function runLiveScenario() {
+	const runtime = createRuntime();
+	globalThis.__voiceModuleReact = runtime.react;
+	const client = globalThis.__voiceModule.factory((id) => {
+		if (id === "react") return runtime.react;
+		throw new Error(`unexpected require: ${id}`);
+	});
+	const registrations = [];
+	client.apply({
+		slots: {
+			inject(name, callback) { callback(); },
+			register(slot, component) { registrations.push({ slot, component }); }
+		}
+	});
+	const recorder = registrations.find((entry) => entry.slot.name === "conversation.input.activity").component;
+	const host = registrations.find((entry) => entry.slot.name === "conversation.input.overlay").component;
+
+	// A tiny stateful stand-in for DSH's InputActions: enough to prove that
+	// interim text is replaced in place and the pre-existing draft is preserved.
+	const calls = [];
+	const editor = { draft: "Заметка: ", rev: 0 };
+	const liveInputActions = {
+		get state() { return { getSnapshot: () => ({ draft: editor.draft, draftRev: editor.rev }) }; },
+		captureInsertion() {
+			return { start: editor.draft.length, end: editor.draft.length, draftRev: editor.rev };
+		},
+		insertText(text, span) {
+			calls.push(["insertText", text, span]);
+			if (!span || span.draftRev !== editor.rev) return false;
+			editor.draft = editor.draft.slice(0, span.start) + text + editor.draft.slice(span.end);
+			editor.rev += 1;
+			return true;
+		},
+		setDraft(text) {
+			calls.push(["setDraft", text]);
+			editor.draft = text;
+			editor.rev += 1;
+		},
+		submit() { calls.push(["submit"]); }
+	};
+
+	const FINAL = "Сегодня мы проверим голосовой ввод целиком.";
+	const savedChunkTexts = ["Сегодня", "Сегодня мы проверим", FINAL];
+	const chunkBodies = [];
+	let liveSessionId = null;
+	const liveFetchCalls = [];
+	fetchHandler = (url, options) => {
+		liveFetchCalls.push([url, options?.method || "GET"]);
+		if (url.includes("/api/voice-input/live/start")) {
+			const body = JSON.parse(options.body);
+			liveSessionId = body.sessionId;
+			return { ok: true, status: 200, json: async () => ({ ok: true, sessionId: liveSessionId, text: "", state: "connecting" }) };
+		}
+		if (url.includes("/api/voice-input/live/chunk")) {
+			chunkBodies.push(options.body);
+			const text = savedChunkTexts.shift() || FINAL;
+			return { ok: true, status: 200, json: async () => ({ ok: true, text, state: "open" }) };
+		}
+		if (url.includes("/api/voice-input/live/state")) {
+			// Polling is intentionally quiet here: chunks drive the visible text,
+			// which makes the assertions deterministic.
+			return { ok: true, status: 200, json: async () => ({ ok: true, text: "", state: "open" }) };
+		}
+		if (url.includes("/api/voice-input/live/finish")) {
+			return { ok: true, status: 200, json: async () => ({ ok: true, text: FINAL }) };
+		}
+		if (url.includes("/api/voice-input/live/cancel")) {
+			return { ok: true, status: 200, json: async () => ({ ok: true }) };
+		}
+		return undefined;
+	};
+	globalThis.window.localStorage.getItem = () => JSON.stringify({
+		url: "wss://api.x.ai/v1/stt",
+		apiKey: "test-key",
+		model: "test-model",
+		liveStreaming: true
+	});
+
+	const activityChanges = [];
+	runtime.mount(recorder, {
+		onActiveChange(active) { activityChanges.push(active); },
+		inputActions: liveInputActions,
+		sessionId: "live-check"
+	});
+	runtime.mount(host, {});
+	await waitFor(() => runtime.isIdle(), "mount live", runtime);
+
+	let tree = runtime.tree(recorder);
+	let record = null;
+	walk(tree, (node) => {
+		if (node.type === "button" && node.props?.["aria-label"] === "Record voice") record = node;
+	});
+	check("live: microphone is present", record !== undefined);
+	record.props.onClick();
+
+	await waitFor(() => globalThis.__lastAudioContext?.processor?.onaudioprocess !== null
+		&& globalThis.__lastAudioContext?.processor?.onaudioprocess !== undefined, "live capture processor", runtime);
+	const liveContext = globalThis.__lastAudioContext;
+	check("live: a 16 kHz capture context was opened for PCM", liveContext.sampleRate === 16000, String(liveContext.sampleRate));
+	await waitFor(() => runtime.isIdle(), "live mount settled", runtime);
+
+	tree = runtime.tree(recorder);
+	const classes = [];
+	walk(tree, (node) => { if (typeof node.props?.className === "string") classes.push(...node.props.className.split(/\s+/)); });
+	let inlineBar = null;
+	walk(tree, (node) => { if (node.props?.inline === true && Array.isArray(node.props.actions)) inlineBar = node; });
+	check("live: the recorder expands the toolbar activity", activityChanges.includes(true), JSON.stringify(activityChanges));
+	check("live: the capsule does not cover the composer", runtime.tree(host) === null);
+	check("live: an inline control bar is rendered in the toolbar", inlineBar !== null && /dsh-vr-live-inline/.test(source), classes.join(" | ").slice(0, 250));
+
+	const frame = new Float32Array(4096);
+	frame.fill(0.25);
+	const audioEvent = { inputBuffer: { getChannelData: () => frame } };
+	liveContext.processor.onaudioprocess(audioEvent);
+	await waitFor(() => editor.draft === "Заметка: Сегодня", "first live interim", runtime);
+	check("live: the first interim appears at the caret without erasing typed text", editor.draft === "Заметка: Сегодня", editor.draft);
+
+	liveContext.processor.onaudioprocess(audioEvent);
+	await waitFor(() => editor.draft === "Заметка: Сегодня мы проверим", "second live interim", runtime);
+	check("live: later interim replaces only the dictated range", editor.draft === "Заметка: Сегодня мы проверим", editor.draft);
+	check("live: two raw PCM16 chunks were posted", chunkBodies.length === 2 && chunkBodies.every((b) => b.byteLength === 8192), chunkBodies.map((b) => b.byteLength).join(", "));
+	check("live: the temporary text was inserted in two guarded steps", calls.filter(([name]) => name === "insertText").length === 2, JSON.stringify(calls.map((c) => c[0])));
+
+	const liveActions = actionsOf(runtime.tree(recorder));
+	const finishInsert = liveActions?.find((action) => action.title === "Transcribe and insert");
+	check("live: the inline stop action is available", finishInsert !== undefined, (liveActions || []).map((a) => a.title).join(", "));
+	finishInsert.onClick();
+	await waitFor(() => editor.draft === "Заметка: " + FINAL, "live final replacement", runtime);
+	check("live: the final transcript replaces the interim in place", editor.draft === "Заметка: " + FINAL, editor.draft);
+	check("live: finishing used the live endpoint", liveFetchCalls.some(([url]) => url.includes("/api/voice-input/live/finish")));
+	check("live: stop action did not submit the message", !calls.some(([name]) => name === "submit"), JSON.stringify(calls.map((c) => c[0])));
+	check("live: no batch /transcribe request was needed", !liveFetchCalls.some(([url]) => url.includes("/api/voice-input/transcribe")), liveFetchCalls.map(([url]) => url).join(", "));
+	check("live: no runtime errors", runtime.errors.length === 0, runtime.errors.map(String).join("; "));
+	fetchHandler = null;
+}
+
+console.log("live dictation");
+await runLiveScenario();
+
+/* ------------------------------------------------- live fails -> normal capsule + batch */
+
+async function runLiveFallbackScenario() {
+	const runtime = createRuntime();
+	globalThis.__voiceModuleReact = runtime.react;
+	const client = globalThis.__voiceModule.factory((id) => {
+		if (id === "react") return runtime.react;
+		throw new Error(`unexpected require: ${id}`);
+	});
+	const registrations = [];
+	client.apply({
+		slots: {
+			inject(name, callback) { callback(); },
+			register(slot, component) { registrations.push({ slot, component }); }
+		}
+	});
+	const recorder = registrations.find((entry) => entry.slot.name === "conversation.input.activity").component;
+	const host = registrations.find((entry) => entry.slot.name === "conversation.input.overlay").component;
+
+	const calls = [];
+	const editor = { draft: "Заметка: ", rev: 0 };
+	const inputActions = {
+		get state() { return { getSnapshot: () => ({ draft: editor.draft, draftRev: editor.rev }) }; },
+		captureInsertion() { return { start: editor.draft.length, end: editor.draft.length, draftRev: editor.rev }; },
+		insertText(text, span) {
+			calls.push(["insertText", text]);
+			if (!span || span.draftRev !== editor.rev) return false;
+			editor.draft = editor.draft.slice(0, span.start) + text + editor.draft.slice(span.end);
+			editor.rev += 1;
+			return true;
+		},
+		setDraft(text) { editor.draft = text; editor.rev += 1; calls.push(["setDraft", text]); },
+		submit() { calls.push(["submit"]); }
+	};
+
+	fetchCalls.length = 0;
+	let chunkRequests = 0;
+	let cancelRequests = 0;
+	fetchHandler = (url, options) => {
+		if (url.includes("/api/voice-input/live/start")) {
+			const body = JSON.parse(options.body);
+			return { ok: true, status: 200, json: async () => ({ ok: true, sessionId: body.sessionId, text: "", state: "connecting" }) };
+		}
+		if (url.includes("/api/voice-input/live/chunk")) {
+			chunkRequests++;
+			return { ok: false, status: 502, json: async () => ({ ok: false, error: "streaming socket error: connect ETIMEDOUT (close code 1006)" }) };
+		}
+		if (url.includes("/api/voice-input/live/cancel")) {
+			cancelRequests++;
+			return { ok: true, status: 200, json: async () => ({ ok: true }) };
+		}
+		if (url.includes("/api/voice-input/live/state")) {
+			return { ok: true, status: 200, json: async () => ({ ok: true, text: "", state: "open" }) };
+		}
+		return undefined;
+	};
+	globalThis.window.localStorage.getItem = () => JSON.stringify({
+		url: "wss://api.x.ai/v1/stt",
+		apiKey: "test-key",
+		model: "test-model",
+		liveStreaming: true
+	});
+
+	const activityChanges = [];
+	runtime.mount(recorder, {
+		onActiveChange(active) { activityChanges.push(active); },
+		inputActions,
+		sessionId: "live-fallback"
+	});
+	runtime.mount(host, {});
+	await waitFor(() => runtime.isIdle(), "mount fallback", runtime);
+	let tree = runtime.tree(recorder);
+	let record = null;
+	walk(tree, (node) => { if (node.type === "button" && node.props?.["aria-label"] === "Record voice") record = node; });
+	record.props.onClick();
+	await waitFor(() => globalThis.__lastAudioContext?.processor?.onaudioprocess !== null
+		&& globalThis.__lastAudioContext?.processor?.onaudioprocess !== undefined, "fallback live capture", runtime);
+	await waitFor(() => runtime.isIdle(), "fallback live mount settled", runtime);
+
+	const frame = new Float32Array(4096);
+	frame.fill(0.25);
+	globalThis.__lastAudioContext.processor.onaudioprocess({ inputBuffer: { getChannelData: () => frame } });
+	await waitFor(() => chunkRequests === 1 && runtime.tree(host) !== null, "automatic fallback to the normal capsule", runtime);
+	await waitFor(() => runtime.isIdle(), "fallback rendered", runtime);
+
+	check("live failure: one failed chunk triggers the automatic fallback", chunkRequests === 1, String(chunkRequests));
+	check("live failure: provisional text is removed and the pre-existing draft survives", editor.draft === "Заметка: ", editor.draft);
+	check("live failure: toolbar expansion is released", activityChanges.includes(true) && activityChanges.at(-1) === false, JSON.stringify(activityChanges));
+	check("live failure: the normal overlay capsule returns while recording continues", actionsOf(runtime.tree(host))?.some((action) => action.title === "Transcribe and insert") === true);
+	check("live failure: the dead live session is cancelled", cancelRequests >= 1, String(cancelRequests));
+
+	const stop = actionsOf(runtime.tree(host)).find((action) => action.title === "Transcribe and insert");
+	stop.onClick();
+	await waitFor(() => editor.draft === "Заметка: " + transcript, "batch fallback insertion", runtime);
+	check("live failure: stopping sends the backup through the batch /transcribe path", fetchCalls.some((url) => url.includes("/api/voice-input/transcribe")), fetchCalls.join(", "));
+	check("live failure: the backup transcript lands in the draft without a duplicate prefix", editor.draft === "Заметка: " + transcript, editor.draft);
+	check("live failure: stop did not submit", !calls.some(([name]) => name === "submit"));
+	check("live failure: no runtime errors", runtime.errors.length === 0, runtime.errors.map(String).join("; "));
+	fetchHandler = null;
+}
+
+console.log("live fallback to the backup recording");
+await runLiveFallbackScenario();
 
 console.log(failures.length === 0 ? "\nAll checks passed." : `\n${failures.length} check(s) failed:\n- ${failures.join("\n- ")}`);
 process.exit(failures.length === 0 ? 0 : 1);

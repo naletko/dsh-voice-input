@@ -10,7 +10,10 @@ window.__ModuleLoader__.load({
     const DEFAULT_CONFIG = {
       url: '',
       apiKey: '',
-      model: 'gemini-3.8-flash-high'
+      model: 'gemini-3.8-flash-high',
+      // Live dictation is the default for xAI WebSocket providers. Turning
+      // this off restores the original record-then-transcribe flow.
+      liveStreaming: true
     };
 
     const STORAGE_KEY = 'dsh_voice_input_config';
@@ -23,7 +26,8 @@ window.__ModuleLoader__.load({
           return {
             url: parsed.url || DEFAULT_CONFIG.url,
             apiKey: parsed.apiKey || DEFAULT_CONFIG.apiKey,
-            model: parsed.model || DEFAULT_CONFIG.model
+            model: parsed.model || DEFAULT_CONFIG.model,
+            liveStreaming: parsed.liveStreaming !== false
           };
         }
       } catch (e) {}
@@ -110,6 +114,39 @@ window.__ModuleLoader__.load({
         reader.onerror = reject;
         reader.readAsDataURL(blob);
       });
+    }
+
+    /**
+     * Microphone float samples -> canonical 16 kHz mono PCM16 for xAI's live
+     * socket. If the browser could not open the AudioContext at 16 kHz, average
+     * each destination sample over the source interval (a small, dependency-free
+     * downsampler) instead of letting the provider guess the wrong rate.
+     */
+    function pcm16FromFloat32(input, sourceRate, targetRate = 16000) {
+      const ratio = sourceRate && targetRate ? sourceRate / targetRate : 1;
+      const length = Math.max(1, Math.round(input.length / ratio));
+      const output = new Int16Array(length);
+      for (let index = 0; index < length; index++) {
+        let value;
+        if (Math.abs(ratio - 1) < 0.001) {
+          value = input[index] || 0;
+        } else {
+          const from = Math.floor(index * ratio);
+          const to = Math.min(input.length, Math.max(from + 1, Math.floor((index + 1) * ratio)));
+          let sum = 0;
+          let count = 0;
+          for (let at = from; at < to; at++) { sum += input[at] || 0; count++; }
+          value = count > 0 ? sum / count : 0;
+        }
+        const clamped = Math.max(-1, Math.min(1, value));
+        output[index] = clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
+      }
+      return output;
+    }
+
+    /** A session id accepted by the host's live-relay routes. */
+    function newLiveSessionId() {
+      return 'live-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
     }
 
     // SVG icons
@@ -436,6 +473,28 @@ window.__ModuleLoader__.load({
         box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
         z-index: 8;
       }
+      /* Live dictation keeps the real composer input visible. Its controls
+         live in the normal toolbar flow instead of covering the editor. */
+      .dsh-vr-container.dsh-vr-container-live {
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: 100%;
+      }
+      .dsh-vr-bar.dsh-vr-live-inline {
+        position: relative;
+        left: auto;
+        right: auto;
+        top: auto;
+        width: 100%;
+        min-width: 0;
+        height: 36px;
+        padding: 0 2px 0 4px;
+        border-radius: 18px;
+        background: transparent;
+        border-color: transparent;
+        box-shadow: none;
+        z-index: auto;
+      }
       /* While a recording exists the capsule is the composer: the card behind it
          stops drawing its own field, so only the pill is visible. */
       [data-composer-card].dsh-vr-recording {
@@ -600,6 +659,36 @@ window.__ModuleLoader__.load({
         color: var(--dsw-alias-label-tertiary, rgba(255, 255, 255, 0.4));
       }
       .dsh-vr-form-hint {
+        font-size: 11px;
+        line-height: 1.5;
+        color: var(--dsw-alias-label-tertiary, rgba(255, 255, 255, 0.4));
+      }
+      .dsh-vr-toggle {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        cursor: pointer;
+      }
+      .dsh-vr-toggle-input {
+        width: 16px;
+        height: 16px;
+        margin: 1px 0 0 0;
+        accent-color: var(--dsw-alias-state-business-primary, #4176e6);
+        flex: 0 0 auto;
+        cursor: pointer;
+      }
+      .dsh-vr-toggle-copy {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+      }
+      .dsh-vr-toggle-title {
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--dsw-alias-label-primary, #eee);
+      }
+      .dsh-vr-toggle-hint {
         font-size: 11px;
         line-height: 1.5;
         color: var(--dsw-alias-label-tertiary, rgba(255, 255, 255, 0.4));
@@ -829,7 +918,8 @@ window.__ModuleLoader__.load({
             const merged = {
               url: data.config.url || '',
               apiKey: data.config.apiKey || '',
-              model: data.config.model || DEFAULT_CONFIG.model
+              model: data.config.model || DEFAULT_CONFIG.model,
+              liveStreaming: data.config.liveStreaming !== false
             };
             setDraft(merged);
             saveConfig(merged);
@@ -842,7 +932,8 @@ window.__ModuleLoader__.load({
         const next = {
           url: String(draft.url || '').trim().replace(/\/+$/, ''),
           apiKey: String(draft.apiKey || '').trim(),
-          model: String(draft.model || '').trim() || DEFAULT_CONFIG.model
+          model: String(draft.model || '').trim() || DEFAULT_CONFIG.model,
+          liveStreaming: draft.liveStreaming !== false
         };
         setDraft(next);
         saveConfig(next);
@@ -908,6 +999,22 @@ window.__ModuleLoader__.load({
             onChange: (e) => setDraft({ ...draft, model: e.target.value })
           })
         ),
+        h('div', { className: 'dsh-vr-field' },
+          h('label', { className: 'dsh-vr-toggle' },
+            h('input', {
+              className: 'dsh-vr-toggle-input',
+              type: 'checkbox',
+              checked: draft.liveStreaming !== false,
+              onChange: (e) => setDraft({ ...draft, liveStreaming: e.target.checked })
+            }),
+            h('span', { className: 'dsh-vr-toggle-copy' },
+              h('span', { className: 'dsh-vr-toggle-title' }, 'Live dictation while recording'),
+              h('span', { className: 'dsh-vr-toggle-hint' },
+                'With an xAI wss:// endpoint the text appears in the composer while you speak. '
+                + 'The recording is kept as a backup and sent if live transcription fails.')
+            )
+          )
+        ),
         h('div', { className: 'dsh-vr-form-actions' },
           h('button', { className: 'dsh-vr-action dsh-vr-action-primary', onClick: save }, 'Save'),
           h('button', { className: 'dsh-vr-action', onClick: () => setDraft({ ...DEFAULT_CONFIG }) }, 'Reset Defaults'),
@@ -915,14 +1022,15 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'dsh-vr-form-hint' },
           'xAI streams speech: use wss://api.x.ai/v1/stt and leave the model as is — it is ignored on that endpoint. '
-          + 'Any OpenAI-compatible HTTP endpoint works too, then the model is sent as the transcription model.'
+          + 'Any OpenAI-compatible HTTP endpoint works too, then the model is sent as the transcription model. '
+          + 'Live dictation applies only to WebSocket endpoints; HTTP providers keep the transcribe-on-stop flow.'
         )
       );
     }
 
     /** Slot renderer for the plugin page: a one-liner on the card, the form on the page. */
     function VoiceProviderSettingsSlot({ view }) {
-      if (view === 'summary') return 'Provider URL, API key and model';
+      if (view === 'summary') return 'Provider URL, API key, model and live dictation';
       return h(VoiceProviderSettings);
     }
 
@@ -942,7 +1050,7 @@ window.__ModuleLoader__.load({
      * shimmers while a transcript is on its way. Bars are drawn on a canvas so
      * they stay crisp at any width and density.
      */
-    function WaveStrip({ tone = 'live', analyserRef, peaks, progress = 0, shimmer = false, leading, actions = [] }) {
+    function WaveStrip({ tone = 'live', analyserRef, peaks, progress = 0, shimmer = false, leading, actions = [], inline = false }) {
       const canvasRef = useRef(null);
 
       useEffect(() => {
@@ -1062,7 +1170,7 @@ window.__ModuleLoader__.load({
         return () => { if (frame) window.cancelAnimationFrame(frame); };
       }, [tone, shimmer, peaks, progress, analyserRef]);
 
-      return h('div', { className: 'dsh-vr-bar' },
+      return h('div', { className: 'dsh-vr-bar' + (inline ? ' dsh-vr-live-inline' : '') },
         h('style', null, STYLES),
         leading ? h('button', {
           className: 'dsh-vr-round' + (leading.kind ? ' dsh-vr-round-' + leading.kind : ''),
@@ -1115,6 +1223,7 @@ window.__ModuleLoader__.load({
       // The capsule exists only while there is audio to shape, listen to or
       // discard. Sending and its confirmation belong to the microphone button.
       const active = view !== null && view !== undefined
+        && !view.live
         && (view.mode === 'recording' || view.mode === 'recording_paused' || view.mode === 'review');
 
       // Let the capsule stand alone: the composer card drops its own field while
@@ -1191,6 +1300,10 @@ window.__ModuleLoader__.load({
       // Status: 'idle' | 'recording' | 'recording_paused' | 'review' | 'sending' | 'success'
       const [mode, setMode] = useState('idle');
       const [recordSeconds, setRecordSeconds] = useState(0);
+      // True while a live WebSocket dictation session owns the recorder.
+      // The overlay capsule is hidden in that mode so the composer textarea,
+      // with its growing transcript, stays visible.
+      const [liveCapture, setLiveCapture] = useState(false);
 
       // Playback
       const [playbackState, setPlaybackState] = useState('stopped'); // 'stopped' | 'playing' | 'paused'
@@ -1212,13 +1325,21 @@ window.__ModuleLoader__.load({
       const recordedChunksRef = useRef([]);
       const timerRef = useRef(null);
       const audioPlayerRef = useRef(null);
+      const liveRef = useRef(null);
+      const inputActionsRef = useRef(inputActions);
 
-      // Keep onActiveChange(false) so the toolbar doesn't push the controls left or hide the model selector!
       useEffect(() => {
-        if (typeof onActiveChange === 'function') {
-          onActiveChange(false);
-        }
-      }, [onActiveChange]);
+        inputActionsRef.current = inputActions;
+      }, [inputActions]);
+
+      // Only live dictation expands the toolbar activity: it shows its compact
+      // controls there while leaving the real composer input visible and usable.
+      // The old record-then-transcribe capsule keeps onActiveChange(false).
+      const liveToolbarActive = liveCapture && (mode === 'recording' || mode === 'recording_paused');
+      useEffect(() => {
+        if (typeof onActiveChange === 'function') onActiveChange(liveToolbarActive);
+        return () => { if (typeof onActiveChange === 'function') onActiveChange(false); };
+      }, [liveToolbarActive, onActiveChange]);
 
       // On startup: fetch saved config from host backend and synchronize with local state
       useEffect(() => {
@@ -1231,7 +1352,8 @@ window.__ModuleLoader__.load({
                 const merged = {
                   url: serverConfig.url || prev.url || '',
                   apiKey: serverConfig.apiKey || prev.apiKey || '',
-                  model: serverConfig.model || prev.model || 'gemini-3.8-flash-high'
+                  model: serverConfig.model || prev.model || 'gemini-3.8-flash-high',
+                  liveStreaming: serverConfig.liveStreaming !== false
                 };
                 saveConfig(merged);
                 return merged;
@@ -1261,6 +1383,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         recorderView.publish({
           mode,
+          live: liveCapture,
           peaks,
           analyserRef,
           playbackState,
@@ -1322,6 +1445,17 @@ window.__ModuleLoader__.load({
         recordedChunksRef.current = [];      }, []);
 
       const cleanupAll = useCallback(() => {
+        const live = liveRef.current;
+        if (live) {
+          liveRef.current = null;
+          live.stopped = true;
+          stopLiveCapture(live);
+          removeLiveInsertion(live);
+          try {
+            fetch(`/api/voice-input/live/cancel?sid=${encodeURIComponent(live.id)}`, { method: 'POST' }).catch(() => {});
+          } catch (e) {}
+          setLiveCapture(false);
+        }
         cleanupRecorder();
         cleanupAudioPlayer();
         if (audioUrl) {
@@ -1398,6 +1532,269 @@ window.__ModuleLoader__.load({
         }
       };
 
+      /* ── Live dictation: microphone PCM -> host relay -> composer text ── */
+
+      /**
+       * Put the current interim transcript into the composer. The first update
+       * inserts at the caret captured from DSH's InputActions; later updates
+       * replace just that inserted range, so text the user typed before the
+       * microphone was pressed stays in front of it.
+       */
+      const applyLiveInsertion = (session, rawText, revision) => {
+        const text = String(rawText || '').trim();
+        if (text === '') return true;
+        if (session.stopped) return false;
+        // Chunk responses and the state poll can race. The host numbers every
+        // distinct assembled text; never let an older response roll the draft
+        // back to a transcript that has already been superseded.
+        if (typeof revision === 'number') {
+          if (revision < session.revision) return true;
+          session.revision = revision;
+        }
+        if (text === session.displayedText) return true;
+        const ia = inputActionsRef.current;
+        if (!ia) return false;
+        if (!session.anchor) {
+          if (typeof ia.captureInsertion !== 'function' || typeof ia.insertText !== 'function') return false;
+          let span;
+          try { span = ia.captureInsertion(); } catch (e) { return false; }
+          let ok = false;
+          try { ok = ia.insertText(text, span); } catch (e) {}
+          if (!ok) return false;
+          session.anchor = { start: span.start };
+          session.displayedText = text;
+          return true;
+        }
+        if (typeof ia.captureInsertion !== 'function' || typeof ia.insertText !== 'function') return false;
+        let ok = false;
+        try {
+          const probe = ia.captureInsertion();
+          ok = ia.insertText(text, {
+            start: session.anchor.start,
+            end: session.anchor.start + session.displayedText.length,
+            draftRev: probe.draftRev
+          });
+        } catch (e) {}
+        if (ok) {
+          session.displayedText = text;
+          return true;
+        }
+        return false;
+      };
+
+      /** Remove the live transcript from the draft (discard or batch fallback). */
+      const removeLiveInsertion = (session) => {
+        if (!session) return;
+        if (!session.anchor || !session.displayedText) {
+          session.anchor = null;
+          session.displayedText = '';
+          return;
+        }
+        const ia = inputActionsRef.current;
+        const length = session.displayedText.length;
+        let ok = false;
+        if (ia && typeof ia.insertText === 'function' && typeof ia.captureInsertion === 'function') {
+          try {
+            const probe = ia.captureInsertion();
+            ok = ia.insertText('', {
+              start: session.anchor.start,
+              end: session.anchor.start + length,
+              draftRev: probe.draftRev
+            });
+          } catch (e) {}
+        }
+        if (!ok && ia && typeof ia.setDraft === 'function') {
+          try {
+            const snapshot = ia.state && typeof ia.state.getSnapshot === 'function' ? ia.state.getSnapshot() : null;
+            if (snapshot && typeof snapshot.draft === 'string' && snapshot.draft.includes(session.displayedText)) {
+              ia.setDraft(snapshot.draft.replace(session.displayedText, ''));
+            }
+          } catch (e) {}
+        }
+        session.anchor = null;
+        session.displayedText = '';
+      };
+
+      const stopLiveCapture = (session) => {
+        if (!session) return;
+        session.capturing = false;
+        if (session.pollTimer) {
+          clearInterval(session.pollTimer);
+          session.pollTimer = null;
+        }
+        try { if (session.processor) session.processor.onaudioprocess = null; } catch (e) {}
+        try { if (session.processor) session.processor.disconnect(); } catch (e) {}
+        try { if (session.source) session.source.disconnect(); } catch (e) {}
+        try { if (session.sink) session.sink.disconnect(); } catch (e) {}
+        try {
+          if (session.audioContext && session.audioContext.state !== 'closed') {
+            const closing = session.audioContext.close();
+            if (closing && typeof closing.catch === 'function') closing.catch(() => {});
+          }
+        } catch (e) {}
+        session.processor = null;
+        session.source = null;
+        session.sink = null;
+        session.audioContext = null;
+      };
+
+      /**
+       * The live socket is gone (Mac handshake refusal, proxy, timeout, or the
+       * composer refused an edit). Stop only the live branch, restore the draft
+       * and let the ordinary capsule take over; the still-running
+       * MediaRecorder backs the transcription when the user stops.
+       */
+      const fallbackFromLive = (session, error) => {
+        if (!session || session.fallbackStarted || session.stopped || liveRef.current !== session) return;
+        session.fallbackStarted = true;
+        session.streamError = error || session.streamError || new Error('Live dictation unavailable');
+        session.stopped = true;
+        stopLiveCapture(session);
+        removeLiveInsertion(session);
+        liveRef.current = null;
+        setLiveCapture(false);
+        setStatusMsg('Live text unavailable — the recording will be transcribed when you stop');
+        console.warn('[voice-recorder] Live dictation unavailable; keeping the recording for a fallback transcription', session.streamError);
+        try {
+          fetch(`/api/voice-input/live/cancel?sid=${encodeURIComponent(session.id)}`, { method: 'POST' }).catch(() => {});
+        } catch (e) {}
+      };
+
+      const liveStateUrl = (session) => `/api/voice-input/live/state?sid=${encodeURIComponent(session.id)}`;
+
+      const sendLiveAudio = (session, samples) => {
+        if (!session || session.stopped || session.streamError) return;
+        const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength).slice();
+        session.upload = session.upload.then(async () => {
+          if (session.stopped || session.streamError) return;
+          let res;
+          let data = {};
+          try {
+            res = await fetch(`/api/voice-input/live/chunk?sid=${encodeURIComponent(session.id)}`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/octet-stream' },
+              body: bytes
+            });
+            try { data = await res.json(); } catch (e) {}
+            if (session.stopped || session.streamError) return;
+            if (!res.ok || !data.ok) throw new Error((data && data.error) || `Live transcription HTTP ${res.status}`);
+            if (typeof data.text === 'string' && data.text.trim() !== '') {
+              if (!applyLiveInsertion(session, data.text, data.revision)) {
+                fallbackFromLive(session, new Error('The composer did not accept the live transcript'));
+              }
+            }
+          } catch (error) {
+            if (session.stopped) return;
+            fallbackFromLive(session, error);
+          }
+        });
+      };
+
+      const pollLive = async (session) => {
+        if (!session || session.stopped || session.polling || session.streamError) return;
+        session.polling = true;
+        try {
+          const res = await fetch(liveStateUrl(session));
+          let data = {};
+          try { data = await res.json(); } catch (e) {}
+          if (session.stopped) return;
+          if (!res.ok || !data.ok) throw new Error((data && data.error) || `Live transcription HTTP ${res.status}`);
+          if (typeof data.text === 'string' && data.text.trim() !== '') {
+            if (!applyLiveInsertion(session, data.text, data.revision)) {
+              fallbackFromLive(session, new Error('The composer did not accept the live transcript'));
+            }
+          }
+        } catch (error) {
+          if (!session.stopped) {
+            fallbackFromLive(session, error);
+          }
+        } finally {
+          session.polling = false;
+        }
+      };
+
+      const openLiveSession = async (latest) => {
+        const requested = newLiveSessionId();
+        const res = await fetch('/api/voice-input/live/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: requested,
+            url: latest.url,
+            apiKey: latest.apiKey,
+            model: latest.model
+          })
+        });
+        let data = {};
+        try { data = await res.json(); } catch (e) {}
+        if (!res.ok || !data.ok) throw new Error((data && data.error) || `Could not start live transcription (HTTP ${res.status})`);
+        return {
+          id: data.sessionId || requested,
+          revision: -1,
+          upload: Promise.resolve(),
+          displayedText: '',
+          anchor: null,
+          stopped: false,
+          fallbackStarted: false,
+          capturing: false,
+          paused: false,
+          polling: false,
+          streamError: null,
+          pollTimer: null,
+          processor: null,
+          source: null,
+          sink: null,
+          audioContext: null,
+          sampleRate: 16000
+        };
+      };
+
+      const startLiveCapture = async (stream, session) => {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) throw new Error('Web Audio is not available for live dictation');
+        let audioContext;
+        try {
+          audioContext = new AudioCtx({ sampleRate: 16000 });
+        } catch (error) {
+          audioContext = new AudioCtx();
+        }
+        if (!audioContext || typeof audioContext.createMediaStreamSource !== 'function' || typeof audioContext.createScriptProcessor !== 'function') {
+          try { if (audioContext && audioContext.close) audioContext.close().catch(() => {}); } catch (e) {}
+          throw new Error('Web Audio capture is not available for live dictation');
+        }
+        const source = audioContext.createMediaStreamSource(stream);
+        const processor = audioContext.createScriptProcessor(4096, 1, 1);
+        const sink = audioContext.createGain();
+        sink.gain.value = 0;
+        source.connect(processor);
+        processor.connect(sink);
+        sink.connect(audioContext.destination);
+        session.audioContext = audioContext;
+        session.source = source;
+        session.processor = processor;
+        session.sink = sink;
+        session.sampleRate = Number(audioContext.sampleRate) > 0 ? Number(audioContext.sampleRate) : 16000;
+        session.capturing = true;
+        processor.onaudioprocess = (event) => {
+          if (!session.capturing || session.paused || session.stopped || session.streamError) return;
+          try {
+            const input = event.inputBuffer.getChannelData(0);
+            if (!input || input.length === 0) return;
+            sendLiveAudio(session, pcm16FromFloat32(input, session.sampleRate, 16000));
+          } catch (error) {
+            session.streamError = error;
+            console.warn('[voice-recorder] Could not capture live PCM', error);
+          }
+        };
+        try {
+          if (audioContext.state === 'suspended' && typeof audioContext.resume === 'function') {
+            const resumed = audioContext.resume();
+            if (resumed && typeof resumed.catch === 'function') resumed.catch(() => {});
+          }
+        } catch (e) {}
+        session.pollTimer = setInterval(() => { pollLive(session); }, 300);
+      };
+
       // Start Recording directly
       const startRecording = async () => {
         setErrorMsg('');
@@ -1447,6 +1844,32 @@ window.__ModuleLoader__.load({
           timerRef.current = setInterval(() => {
             setRecordSeconds(sec => sec + 1);
           }, 1000);
+
+          // Live dictation is the default for WebSocket providers. The
+          // MediaRecorder above keeps running as the full-quality backup; the
+          // Web Audio branch below only feeds PCM16 to the live relay.
+          const latest = loadSavedConfig();
+          if (latest.liveStreaming !== false && /^wss?:\/\//i.test(String(latest.url || '').trim())) {
+            let live = null;
+            try {
+              live = await openLiveSession(latest);
+              if (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive') {
+                try { await fetch(`/api/voice-input/live/cancel?sid=${encodeURIComponent(live.id)}`, { method: 'POST' }); } catch (e) {}
+                return;
+              }
+              await startLiveCapture(stream, live);
+              liveRef.current = live;
+              setLiveCapture(true);
+            } catch (liveError) {
+              console.warn('[voice-recorder] Live dictation could not start; the recording will be transcribed on stop', liveError);
+              try { stopLiveCapture(live); } catch (e) {}
+              if (live) {
+                try { fetch(`/api/voice-input/live/cancel?sid=${encodeURIComponent(live.id)}`, { method: 'POST' }).catch(() => {}); } catch (e) {}
+              }
+              liveRef.current = null;
+              setLiveCapture(false);
+            }
+          }
         } catch (err) {
           console.error('[voice-recorder] Failed to start microphone', err);
           const isPerm = err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError' || String(err).includes('Permission denied');
@@ -1460,6 +1883,7 @@ window.__ModuleLoader__.load({
       const pauseRecording = () => {
         if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
           mediaRecorderRef.current.pause();
+          if (liveRef.current) liveRef.current.paused = true;
           if (timerRef.current) {
             clearInterval(timerRef.current);
             timerRef.current = null;
@@ -1474,6 +1898,7 @@ window.__ModuleLoader__.load({
       const resumeRecording = () => {
         if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'paused') {
           mediaRecorderRef.current.resume();
+          if (liveRef.current) liveRef.current.paused = false;
           if (mediaStreamRef.current) attachMeter(mediaStreamRef.current);
           timerRef.current = setInterval(() => {
             setRecordSeconds(sec => sec + 1);
@@ -1541,17 +1966,18 @@ window.__ModuleLoader__.load({
       // Send recording to backend proxy. `sendAfterInsert` chooses between the
       // stop button (insert into the draft for review before sending) and the
       // arrow button (insert and submit the message right away).
-      const finishRecording = async (sendAfterInsert) => {
+      const finishBatchRecording = async (sendAfterInsert, providedBlob = null) => {
         cleanupAudioPlayer();
         setErrorMsg('');
         setIsPermissionError(false);
         setMode('sending');
         setStatusMsg('Preparing audio...');
 
-        let blobToSend = audioBlob;
+        let blobToSend = providedBlob !== null ? providedBlob : audioBlob;
+        if (providedBlob !== null) setAudioBlob(providedBlob);
 
         // If user clicked Send directly while still recording
-        if ((mode === 'recording' || mode === 'recording_paused') && mediaRecorderRef.current) {
+        if (providedBlob === null && (mode === 'recording' || mode === 'recording_paused') && mediaRecorderRef.current) {
           if (timerRef.current) {
             clearInterval(timerRef.current);
             timerRef.current = null;
@@ -1671,6 +2097,123 @@ window.__ModuleLoader__.load({
         }
       };
 
+      /**
+       * Finish a live dictation session. The interim text is already in the
+       * composer: replace it with the provider's complete final text. The
+       * MediaRecorder backup stays alive the whole time and is sent through the
+       * original batch path if the live socket failed or produced nothing.
+       */
+      const finishLiveRecording = async (sendAfterInsert) => {
+        const session = liveRef.current;
+        if (!session) return;
+        cleanupAudioPlayer();
+        setErrorMsg('');
+        setIsPermissionError(false);
+        setMode('sending');
+        setStatusMsg('Finishing live transcript...');
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+
+        stopLiveCapture(session);
+
+        // Stop the backup recorder and collect its Blob. Its track stop event
+        // may be delayed on some platforms, hence the bounded finalizer.
+        let backupBlob = null;
+        const recorder = mediaRecorderRef.current;
+        if (recorder && recorder.state !== 'inactive') {
+          backupBlob = await new Promise((resolve) => {
+            let done = false;
+            let timer = null;
+            const collect = () => {
+              if (done) return;
+              done = true;
+              if (timer) clearTimeout(timer);
+              resolve(new Blob(recordedChunksRef.current, { type: recorder.mimeType || 'audio/webm' }));
+            };
+            recorder.onstop = collect;
+            timer = setTimeout(collect, 1500);
+            try { recorder.stop(); } catch (e) { collect(); }
+          });
+        } else if (recordedChunksRef.current.length > 0) {
+          backupBlob = new Blob(recordedChunksRef.current, { type: (recorder && recorder.mimeType) || 'audio/webm' });
+        }
+        if (mediaStreamRef.current) {
+          mediaStreamRef.current.getTracks().forEach(t => t.stop());
+          mediaStreamRef.current = null;
+        }
+        detachMeter();
+
+        // Let every PCM chunk already queued on the browser side reach the
+        // host before sending audio.done upstream.
+        try { await session.upload; } catch (e) {}
+
+        let finalText = '';
+        let finalError = null;
+        try {
+          const res = await fetch(`/api/voice-input/live/finish?sid=${encodeURIComponent(session.id)}`, { method: 'POST' });
+          let data = {};
+          try { data = await res.json(); } catch (e) {}
+          if (!res.ok || !data.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
+          finalText = (data.text || '').trim();
+        } catch (error) {
+          finalError = error;
+          console.warn('[voice-recorder] Live finalization failed; using the backup recording', error);
+        }
+
+        if (finalText && !session.stopped) {
+          const applied = applyLiveInsertion(session, finalText);
+          if (applied) {
+            liveRef.current = null;
+            setLiveCapture(false);
+            const ia = inputActionsRef.current;
+            if (sendAfterInsert) {
+              if (!ia || typeof ia.submit !== 'function') {
+                setErrorMsg('Voice input failed: This DSH version does not allow sending from the voice bar');
+                setMode('review');
+                return;
+              }
+              await new Promise(resolve => setTimeout(resolve, 0));
+              ia.submit();
+            }
+            const action = sendAfterInsert ? 'Sent' : 'Inserted';
+            setStatusMsg(`✓ ${action}: "${finalText.slice(0, 30)}${finalText.length > 30 ? '...' : ''}"`);
+            setMode('success');
+            setTimeout(() => { cleanupAll(); }, 2000);
+            return;
+          }
+          console.warn('[voice-recorder] Final live text could not replace the interim text; using the backup recording');
+        }
+
+        // Fallback: remove the provisional text, then reuse the normal batch
+        // path on the complete MediaRecorder blob.
+        console.warn('[voice-recorder] Live transcription unavailable; transcribing the backup recording', finalError || 'empty live transcript');
+        liveRef.current = null;
+        session.stopped = true;
+        removeLiveInsertion(session);
+        setLiveCapture(false);
+        if (!finalText) {
+          try {
+            await fetch(`/api/voice-input/live/cancel?sid=${encodeURIComponent(session.id)}`, { method: 'POST' });
+          } catch (e) {}
+        }
+        if (backupBlob && backupBlob.size > 0) {
+          await finishBatchRecording(sendAfterInsert, backupBlob);
+        } else {
+          setErrorMsg('Live transcription failed: ' + ((finalError && finalError.message) || 'the provider returned no text'));
+          setMode('review');
+        }
+      };
+
+      // The stop control inserts into the draft; the arrow also submits. In
+      // live mode the text is already in the draft, so only the final replace
+      // (and optional submit) remains.
+      const finishRecording = async (sendAfterInsert) => {
+        if (liveRef.current) await finishLiveRecording(sendAfterInsert);
+        else await finishBatchRecording(sendAfterInsert);
+      };
+
       const insertRecording = () => finishRecording(false);
       const sendRecording = () => finishRecording(true);
 
@@ -1681,11 +2224,12 @@ window.__ModuleLoader__.load({
           .then(data => {
             if (data && data.ok && data.config) {
               const serverConfig = data.config;
-              const merged = {
-                url: serverConfig.url || config.url || '',
-                apiKey: serverConfig.apiKey || config.apiKey || '',
-                model: serverConfig.model || config.model || 'gemini-3.8-flash-high'
-              };
+                const merged = {
+                  url: serverConfig.url || config.url || '',
+                  apiKey: serverConfig.apiKey || config.apiKey || '',
+                  model: serverConfig.model || config.model || 'gemini-3.8-flash-high',
+                  liveStreaming: serverConfig.liveStreaming !== false
+                };
               setConfig(merged);
               setTempConfig(merged);
               saveConfig(merged);
@@ -1719,7 +2263,7 @@ window.__ModuleLoader__.load({
         }).catch(err => console.warn('[voice-input] Failed to sync config with host', err));
       };
 
-      return h('div', { className: 'dsh-vr-container' },
+      return h('div', { className: 'dsh-vr-container' + (liveToolbarActive ? ' dsh-vr-container-live' : '') },
         h('style', null, STYLES),
 
         // Centered Modal Dialog for Settings
@@ -1826,6 +2370,27 @@ window.__ModuleLoader__.load({
             }, 'Dismiss')
           )
         ),
+
+        // Mode: LIVE DICTATION — controls sit in the toolbar flow, never over
+        // the composer. The real textarea stays visible and receives the
+        // growing transcript through InputActions.
+        liveToolbarActive && h(WaveStrip, {
+          inline: true,
+          tone: mode === 'recording' ? 'live' : 'idle',
+          analyserRef,
+          leading: { icon: IconClose, title: 'Discard recording', onClick: cleanupAll },
+          actions: mode === 'recording'
+            ? [
+                { icon: IconPause, title: 'Pause recording', onClick: pauseRecording, kind: 'quiet' },
+                { icon: IconStop, title: 'Transcribe and insert', onClick: insertRecording, kind: 'stop' },
+                { icon: IconArrowUp, title: 'Transcribe and send', onClick: sendRecording, kind: 'send' }
+              ]
+            : [
+                { icon: IconPlay, title: 'Resume recording', onClick: resumeRecording, kind: 'quiet' },
+                { icon: IconStop, title: 'Transcribe and insert', onClick: insertRecording, kind: 'stop' },
+                { icon: IconArrowUp, title: 'Transcribe and send', onClick: sendRecording, kind: 'send' }
+              ]
+        }),
 
         // Mode: IDLE — the microphone is the only control here; provider
         // settings live on the plugin's own page in Plugins.

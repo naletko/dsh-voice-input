@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Voice Input by Alex Naletko",
-    "description": "Dictate instead of typing: record with the microphone, listen back, and insert the transcript into the draft or send it immediately. Speaks to xAI Grok STT over its streaming socket, or to any OpenAI-compatible transcription endpoint."
+    "description": "Dictate instead of typing: with xAI, watch the text appear in the composer while you are still speaking. The recording is kept as a backup; stop inserts the final text, the arrow sends it. Also works with any OpenAI-compatible transcription endpoint."
   }
 }

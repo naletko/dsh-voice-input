@@ -1,0 +1,732 @@
+[
+  {
+    "type": "transcript.created",
+    "id": "9c3da4d1-4dc1-4dfc-9a08-936c9e4efb7e"
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Сегодня",
+    "is_final": false,
+    "speech_final": false,
+    "start": 0,
+    "duration": 0.799,
+    "language": "ru",
+    "wordsCount": 1,
+    "firstWord": {
+      "text": "Сегодня",
+      "start": 0,
+      "end": 0.799
+    },
+    "lastWord": {
+      "text": "Сегодня",
+      "start": 0,
+      "end": 0.799
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Сегодня мы проверим",
+    "is_final": false,
+    "speech_final": false,
+    "start": 0,
+    "duration": 1.699,
+    "language": "ru",
+    "wordsCount": 3,
+    "firstWord": {
+      "text": "Сегодня",
+      "start": 0,
+      "end": 0.799
+    },
+    "lastWord": {
+      "text": "проверим",
+      "start": 1.249,
+      "end": 1.699
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Сегодня мы проверим, как голосовой",
+    "is_final": false,
+    "speech_final": false,
+    "start": 0,
+    "duration": 2.699,
+    "language": "ru",
+    "wordsCount": 5,
+    "firstWord": {
+      "text": "Сегодня",
+      "start": 0,
+      "end": 0.799
+    },
+    "lastWord": {
+      "text": "голосовой",
+      "start": 2.224,
+      "end": 2.699
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Сегодня мы проверим, как голосовой ввод",
+    "is_final": false,
+    "speech_final": false,
+    "start": 0,
+    "duration": 3.599,
+    "language": "ru",
+    "wordsCount": 6,
+    "firstWord": {
+      "text": "Сегодня",
+      "start": 0,
+      "end": 0.799
+    },
+    "lastWord": {
+      "text": "ввод",
+      "start": 2.699,
+      "end": 3.599
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Сегодня мы проверим, как голосовой ввод собирает длинный",
+    "is_final": false,
+    "speech_final": false,
+    "start": 0,
+    "duration": 4.499,
+    "language": "ru",
+    "wordsCount": 8,
+    "firstWord": {
+      "text": "Сегодня",
+      "start": 0,
+      "end": 0.799
+    },
+    "lastWord": {
+      "text": "длинный",
+      "start": 4.049,
+      "end": 4.499
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Сегодня мы проверим, как",
+    "is_final": true,
+    "speech_final": false,
+    "start": 0,
+    "duration": 4.657,
+    "language": "ru",
+    "wordsCount": 4,
+    "firstWord": {
+      "text": "Сегодня",
+      "start": 0.181,
+      "end": 0.682
+    },
+    "lastWord": {
+      "text": "как",
+      "start": 1.907,
+      "end": 4.657
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "голосовой ввод собирает длинный текст из нескольких",
+    "is_final": false,
+    "speech_final": false,
+    "start": 5.3,
+    "duration": 0.199,
+    "language": "ru",
+    "wordsCount": 7,
+    "firstWord": {
+      "text": "голосовой",
+      "start": 5.3,
+      "end": 5.328
+    },
+    "lastWord": {
+      "text": "нескольких",
+      "start": 5.471,
+      "end": 5.499
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "голосовой ввод собирает длинный текст из нескольких фрагментов.",
+    "is_final": false,
+    "speech_final": false,
+    "start": 5.3,
+    "duration": 1.099,
+    "language": "ru",
+    "wordsCount": 8,
+    "firstWord": {
+      "text": "голосовой",
+      "start": 5.3,
+      "end": 5.328
+    },
+    "lastWord": {
+      "text": "фрагментов.",
+      "start": 5.499,
+      "end": 6.399
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "голосовой ввод собирает длинный текст из нескольких фрагментов.",
+    "is_final": true,
+    "speech_final": false,
+    "start": 4.657,
+    "duration": 2.383,
+    "language": "ru",
+    "wordsCount": 8,
+    "firstWord": {
+      "text": "голосовой",
+      "start": 3.799,
+      "end": 3.98
+    },
+    "lastWord": {
+      "text": "фрагментов.",
+      "start": 5.772,
+      "end": 6.556
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Сегодня мы проверим, как голосовой ввод собирает длинный текст из нескольких фрагментов.",
+    "is_final": true,
+    "speech_final": true,
+    "start": 0,
+    "duration": 7.64,
+    "language": "ru",
+    "wordsCount": 12,
+    "firstWord": {
+      "text": "Сегодня",
+      "start": 0.181,
+      "end": 0.682
+    },
+    "lastWord": {
+      "text": "фрагментов.",
+      "start": 5.772,
+      "end": 6.556
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Первое предложение",
+    "is_final": false,
+    "speech_final": false,
+    "start": 8.2,
+    "duration": 1.9,
+    "language": "ru",
+    "wordsCount": 2,
+    "firstWord": {
+      "text": "Первое",
+      "start": 8.2,
+      "end": 9.15
+    },
+    "lastWord": {
+      "text": "предложение",
+      "start": 9.15,
+      "end": 10.1
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Первое предложение должно оста",
+    "is_final": false,
+    "speech_final": false,
+    "start": 8.2,
+    "duration": 2.8,
+    "language": "ru",
+    "wordsCount": 4,
+    "firstWord": {
+      "text": "Первое",
+      "start": 8.2,
+      "end": 9.15
+    },
+    "lastWord": {
+      "text": "оста",
+      "start": 10.55,
+      "end": 11
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Первое предложение должно остаться в начале.",
+    "is_final": false,
+    "speech_final": false,
+    "start": 8.2,
+    "duration": 3.7,
+    "language": "ru",
+    "wordsCount": 6,
+    "firstWord": {
+      "text": "Первое",
+      "start": 8.2,
+      "end": 9.15
+    },
+    "lastWord": {
+      "text": "начале.",
+      "start": 11.475,
+      "end": 11.9
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Первое предложение должно остаться в начале, даже если",
+    "is_final": false,
+    "speech_final": false,
+    "start": 8.2,
+    "duration": 4.6,
+    "language": "ru",
+    "wordsCount": 8,
+    "firstWord": {
+      "text": "Первое",
+      "start": 8.2,
+      "end": 9.15
+    },
+    "lastWord": {
+      "text": "если",
+      "start": 12.387,
+      "end": 12.8
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Первое предложение должно остаться в начале, даже если распознав",
+    "is_final": false,
+    "speech_final": false,
+    "start": 8.2,
+    "duration": 5.5,
+    "language": "ru",
+    "wordsCount": 9,
+    "firstWord": {
+      "text": "Первое",
+      "start": 8.2,
+      "end": 9.15
+    },
+    "lastWord": {
+      "text": "распознав",
+      "start": 12.8,
+      "end": 13.7
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Первое предложение должно остаться в",
+    "is_final": true,
+    "speech_final": false,
+    "start": 8.2,
+    "duration": 5.479,
+    "language": "ru",
+    "wordsCount": 5,
+    "firstWord": {
+      "text": "Первое",
+      "start": 8.822,
+      "end": 9.244
+    },
+    "lastWord": {
+      "text": "в",
+      "start": 13.659,
+      "end": 13.679
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "начале, даже если распознавание придёт не",
+    "is_final": false,
+    "speech_final": false,
+    "start": 13.94,
+    "duration": 0.76,
+    "language": "ru",
+    "wordsCount": 6,
+    "firstWord": {
+      "text": "начале,",
+      "start": 13.94,
+      "end": 14.067
+    },
+    "lastWord": {
+      "text": "не",
+      "start": 14.573,
+      "end": 14.7
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "начале, даже если распознавание придёт несколькими частями.",
+    "is_final": false,
+    "speech_final": false,
+    "start": 13.94,
+    "duration": 1.66,
+    "language": "ru",
+    "wordsCount": 7,
+    "firstWord": {
+      "text": "начале,",
+      "start": 13.94,
+      "end": 14.067
+    },
+    "lastWord": {
+      "text": "частями.",
+      "start": 15.073,
+      "end": 15.6
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "начале, даже если распознавание придёт несколькими частями.",
+    "is_final": true,
+    "speech_final": false,
+    "start": 13.679,
+    "duration": 2.801,
+    "language": "ru",
+    "wordsCount": 7,
+    "firstWord": {
+      "text": "начале,",
+      "start": 12.44,
+      "end": 12.601
+    },
+    "lastWord": {
+      "text": "частями.",
+      "start": 15.375,
+      "end": 15.978
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Первое предложение должно остаться в начале, даже если распознавание придёт несколькими частями.",
+    "is_final": true,
+    "speech_final": true,
+    "start": 8.2,
+    "duration": 8.88,
+    "language": "ru",
+    "wordsCount": 12,
+    "firstWord": {
+      "text": "Первое",
+      "start": 8.822,
+      "end": 9.244
+    },
+    "lastWord": {
+      "text": "частями.",
+      "start": 15.375,
+      "end": 15.978
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Затем будет ещё",
+    "is_final": false,
+    "speech_final": false,
+    "start": 17.4,
+    "duration": 1.9,
+    "language": "ru",
+    "wordsCount": 3,
+    "firstWord": {
+      "text": "Затем",
+      "start": 17.4,
+      "end": 18.033
+    },
+    "lastWord": {
+      "text": "ещё",
+      "start": 18.667,
+      "end": 19.3
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Затем будет ещё одна длинная",
+    "is_final": false,
+    "speech_final": false,
+    "start": 17.4,
+    "duration": 2.8,
+    "language": "ru",
+    "wordsCount": 5,
+    "firstWord": {
+      "text": "Затем",
+      "start": 17.4,
+      "end": 18.033
+    },
+    "lastWord": {
+      "text": "длинная",
+      "start": 19.75,
+      "end": 20.2
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Затем будет ещё одна длинная мысль.",
+    "is_final": false,
+    "speech_final": false,
+    "start": 17.4,
+    "duration": 3.7,
+    "language": "ru",
+    "wordsCount": 6,
+    "firstWord": {
+      "text": "Затем",
+      "start": 17.4,
+      "end": 18.033
+    },
+    "lastWord": {
+      "text": "мысль.",
+      "start": 20.2,
+      "end": 21.1
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Затем будет ещё одна длинная мысль и очень важная",
+    "is_final": false,
+    "speech_final": false,
+    "start": 17.4,
+    "duration": 4.6,
+    "language": "ru",
+    "wordsCount": 9,
+    "firstWord": {
+      "text": "Затем",
+      "start": 17.4,
+      "end": 18.033
+    },
+    "lastWord": {
+      "text": "важная",
+      "start": 21.567,
+      "end": 22
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Затем будет ещё одна длинная мысль, и очень важно не потерять",
+    "is_final": false,
+    "speech_final": false,
+    "start": 17.4,
+    "duration": 5.5,
+    "language": "ru",
+    "wordsCount": 11,
+    "firstWord": {
+      "text": "Затем",
+      "start": 17.4,
+      "end": 18.033
+    },
+    "lastWord": {
+      "text": "потерять",
+      "start": 22.46,
+      "end": 22.9
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Затем будет ещё одна длинная",
+    "is_final": true,
+    "speech_final": false,
+    "start": 17.4,
+    "duration": 5.218,
+    "language": "ru",
+    "wordsCount": 5,
+    "firstWord": {
+      "text": "Затем",
+      "start": 18.223,
+      "end": 18.604
+    },
+    "lastWord": {
+      "text": "длинная",
+      "start": 19.808,
+      "end": 22.618
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "мысль, и очень важно не потерять её середину.",
+    "is_final": false,
+    "speech_final": false,
+    "start": 23.22,
+    "duration": 0.68,
+    "language": "ru",
+    "wordsCount": 8,
+    "firstWord": {
+      "text": "мысль,",
+      "start": 23.22,
+      "end": 23.305
+    },
+    "lastWord": {
+      "text": "середину.",
+      "start": 23.815,
+      "end": 23.9
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "мысль, и очень важно не потерять её середину и окончание.",
+    "is_final": false,
+    "speech_final": false,
+    "start": 23.22,
+    "duration": 1.58,
+    "language": "ru",
+    "wordsCount": 10,
+    "firstWord": {
+      "text": "мысль,",
+      "start": 23.22,
+      "end": 23.305
+    },
+    "lastWord": {
+      "text": "окончание.",
+      "start": 24.557,
+      "end": 24.8
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "мысль, и очень важно не потерять её середину и окончание.",
+    "is_final": true,
+    "speech_final": false,
+    "start": 22.618,
+    "duration": 2.602,
+    "language": "ru",
+    "wordsCount": 10,
+    "firstWord": {
+      "text": "мысль,",
+      "start": 21.72,
+      "end": 21.8
+    },
+    "lastWord": {
+      "text": "окончание.",
+      "start": 23.933,
+      "end": 24.757
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Затем будет ещё одна длинная мысль, и очень важно не потерять её середину и окончание.",
+    "is_final": true,
+    "speech_final": true,
+    "start": 17.4,
+    "duration": 8.42,
+    "language": "ru",
+    "wordsCount": 15,
+    "firstWord": {
+      "text": "Затем",
+      "start": 18.223,
+      "end": 18.604
+    },
+    "lastWord": {
+      "text": "окончание.",
+      "start": 23.933,
+      "end": 24.757
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Последняя фраза",
+    "is_final": false,
+    "speech_final": false,
+    "start": 26.6,
+    "duration": 1.9,
+    "language": "ru",
+    "wordsCount": 2,
+    "firstWord": {
+      "text": "Последняя",
+      "start": 26.6,
+      "end": 27.55
+    },
+    "lastWord": {
+      "text": "фраза",
+      "start": 27.55,
+      "end": 28.5
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Последняя фраза нужна для проверки.",
+    "is_final": false,
+    "speech_final": false,
+    "start": 26.6,
+    "duration": 2.8,
+    "language": "ru",
+    "wordsCount": 5,
+    "firstWord": {
+      "text": "Последняя",
+      "start": 26.6,
+      "end": 27.55
+    },
+    "lastWord": {
+      "text": "проверки.",
+      "start": 29.1,
+      "end": 29.4
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Последняя фраза нужна для проверки знаков препинания.",
+    "is_final": false,
+    "speech_final": false,
+    "start": 26.6,
+    "duration": 3.7,
+    "language": "ru",
+    "wordsCount": 7,
+    "firstWord": {
+      "text": "Последняя",
+      "start": 26.6,
+      "end": 27.55
+    },
+    "lastWord": {
+      "text": "препинания.",
+      "start": 29.95,
+      "end": 30.3
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Последняя фраза нужна для проверки знаков препинания и про-",
+    "is_final": false,
+    "speech_final": false,
+    "start": 26.6,
+    "duration": 4.6,
+    "language": "ru",
+    "wordsCount": 9,
+    "firstWord": {
+      "text": "Последняя",
+      "start": 26.6,
+      "end": 27.55
+    },
+    "lastWord": {
+      "text": "про-",
+      "start": 30.825,
+      "end": 31.2
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Последняя фраза нужна для проверки знаков препинания и пробелов.",
+    "is_final": true,
+    "speech_final": false,
+    "start": 26.6,
+    "duration": 5.58,
+    "language": "ru",
+    "wordsCount": 9,
+    "firstWord": {
+      "text": "Последняя",
+      "start": 27.042,
+      "end": 27.744
+    },
+    "lastWord": {
+      "text": "пробелов.",
+      "start": 31.096,
+      "end": 31.698
+    }
+  },
+  {
+    "type": "transcript.partial",
+    "text": "Последняя фраза нужна для проверки знаков препинания и пробелов.",
+    "is_final": true,
+    "speech_final": true,
+    "start": 26.6,
+    "duration": 5.99,
+    "language": "ru",
+    "wordsCount": 9,
+    "firstWord": {
+      "text": "Последняя",
+      "start": 27.042,
+      "end": 27.744
+    },
+    "lastWord": {
+      "text": "пробелов.",
+      "start": 31.096,
+      "end": 31.698
+    }
+  },
+  {
+    "type": "transcript.done",
+    "text": "",
+    "duration": 32.59,
+    "wordsCount": 0
+  }
+]

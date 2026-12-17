@@ -145,11 +145,58 @@ against the `upstream` remote shows exactly what changed.
 
    An empty transcript means the provider heard no speech; the message says so
    explicitly instead of reporting a transport failure. Frames are paced instead
-   of sent as one burst, every `transcript.done` is accumulated rather than only
-   the first, and the exchange ends after a quiet period so a late final result
-   is kept. With `debugLog` configured, the host appends the audio format, its
-   loudness, the frames sent and every provider event to that file.
-4. **The recording UI is one capsule over the composer input** (`client.js`),
+   of sent as one burst, and the exchange ends after a quiet period so a late
+   final result is kept. With `debugLog` configured, the host appends the audio
+   format, its loudness, the frames sent and every provider event (with its
+   `is_final`, `speech_final`, `start` and `duration`) to that file.
+
+   **Transcript assembly (fixed in 1.2.0).** xAI sends three kinds of
+   `transcript.partial`: interim (`is_final=false, speech_final=false`), a locked
+   ~3-second chunk (`is_final=true, speech_final=false`), and the complete
+   stitched utterance (`speech_final=true`). The previous longest-snapshot
+   heuristic could let a longer later chunk replace the earlier opening words
+   (several of the 17 Dec recordings lost their first phrase or sentence).
+   `TranscriptAssembler` now treats the utterance final as authoritative, keeps
+   the locked chunks of the still-open utterance in `start` order, and overlays
+   only the latest interim. For live dictation
+   `wss://api.x.ai/v1/stt?interim_results=true` is used, so the visible text
+   grows while the user is still speaking.
+
+4. **Live dictation mode** (on by default for WebSocket endpoints, switch in the
+   plugin settings: **Live dictation while recording**). The browser keeps the
+   original MediaRecorder recording as a backup, and at the same time captures
+   16 kHz mono PCM16 through Web Audio (`AudioContext` + `ScriptProcessor`) and
+   posts it in ~256 ms chunks to the local host. The host keeps the API key and
+   one upstream xAI socket per session:
+
+   - `POST /api/voice-input/live/start` opens the socket with
+     `interim_results=true` and returns a session id;
+   - `POST /api/voice-input/live/chunk?sid=…` forwards raw PCM16 binary;
+   - `GET  /api/voice-input/live/state?sid=…` returns the transcript assembled
+     so far plus a monotonic `revision`;
+   - `POST /api/voice-input/live/finish?sid=…` sends `audio.done`, waits for the
+     final events and returns the complete text;
+   - `POST /api/voice-input/live/cancel?sid=…` closes and forgets the session.
+
+   The recorder updates the real composer through DSH's `InputActions`
+   (`captureInsertion` / `insertText`): the first interim is inserted at the
+   caret, later interims replace only that inserted range, and the final
+   replacement keeps any text the user typed before pressing the microphone.
+   The stop control finishes and leaves the text in the draft, the arrow also
+   submits it, and the X discards the recording and removes the provisional
+   text. While live dictation is active the overlay capsule is deliberately not
+   rendered and the composer card keeps its normal visible editor; the wave and
+   pause/stop/send controls move into an inline expanded toolbar activity.
+   Discard, finish and send use the same functions in both layouts.
+
+   If the live socket fails, the provisional text is removed and the complete
+   MediaRecorder backup is sent through the original `/transcribe` path. For an
+   `x.ai` target, a failed WebSocket batch transcription also falls back to the
+   HTTPS multipart endpoint (`https://api.x.ai/v1/stt`) with the same WAV, so a
+   machine whose WebSocket handshake is refused can still transcribe on stop.
+   Socket errors now carry their underlying message/code and close code instead
+   of only “streaming socket error”.
+5. **The recording UI is one capsule over the composer input** (`client.js`),
    modelled on the voice bar of ChatGPT: a full-width pill with an X on the
    left, a waveform in the middle and round controls on the right. The ticking
    `mm:ss` counter, the label with its pulsing dot and the wide Send/Resume
@@ -192,8 +239,9 @@ credential:
 
 ```
 node test/settings-check.mjs   # slots, composer, bar structure, form styling, render
-node test/actions-check.mjs    # stop inserts only; arrow inserts and submits
-node test/stream-check.mjs     # streaming parsing, replaying the captured xAI events
+node test/actions-check.mjs    # stop inserts only; arrow sends; live interim/final replace in the draft
+node test/stream-check.mjs     # batch streaming parsing and legacy cumulative events
+node test/live-check.mjs       # replayed xAI live events, live relay routes, socket diagnostics, HTTPS fallback
 node test/metadata-check.mjs   # the card's title, description and icon contract
 ```
 

@@ -476,9 +476,18 @@ window.__ModuleLoader__.load({
       /* Live dictation keeps the real composer input visible. Its controls
          live in the normal toolbar flow instead of covering the editor. */
       .dsh-vr-container.dsh-vr-container-live {
+        display: flex;
         flex: 1 1 auto;
+        width: 100%;
         min-width: 0;
         max-width: 100%;
+      }
+      /* Live dictation owns the whole composer row: the host keeps its own
+         send/stop button beside the activity slot, so the marker set by the
+         recorder hides those while the voice bar is expanded. Otherwise two
+         send buttons are visible and a click beside the bar submits early. */
+      [data-dsh-vr-live-owner] > button {
+        display: none !important;
       }
       .dsh-vr-bar.dsh-vr-live-inline {
         position: relative;
@@ -1326,6 +1335,7 @@ window.__ModuleLoader__.load({
       const timerRef = useRef(null);
       const audioPlayerRef = useRef(null);
       const liveRef = useRef(null);
+      const containerRef = useRef(null);
       const inputActionsRef = useRef(inputActions);
 
       useEffect(() => {
@@ -1340,6 +1350,28 @@ window.__ModuleLoader__.load({
         if (typeof onActiveChange === 'function') onActiveChange(liveToolbarActive);
         return () => { if (typeof onActiveChange === 'function') onActiveChange(false); };
       }, [liveToolbarActive, onActiveChange]);
+
+      // With the activity expanded the host still renders its own stop/send
+      // button next to the slot. Mark the trailing group that contains those
+      // buttons so CSS hides them while the live voice bar fills the row.
+      // React does not manage the marker attribute, so it survives host
+      // re-renders; removing it on cleanup restores the normal composer row.
+      useEffect(() => {
+        const root = containerRef.current;
+        if (!liveToolbarActive || !root) return;
+        const card = typeof root.closest === 'function' ? root.closest('[data-composer-card]') : null;
+        let owner = root.parentElement;
+        while (owner !== null && owner !== card) {
+          const hostButton = Array.from(owner.children).some(
+            (child) => child.tagName === 'BUTTON' && !root.contains(child)
+          );
+          if (hostButton) break;
+          owner = owner.parentElement;
+        }
+        if (owner === null || owner === card) return;
+        owner.setAttribute('data-dsh-vr-live-owner', '');
+        return () => owner.removeAttribute('data-dsh-vr-live-owner');
+      }, [liveToolbarActive]);
 
       // On startup: fetch saved config from host backend and synchronize with local state
       useEffect(() => {
@@ -2263,7 +2295,7 @@ window.__ModuleLoader__.load({
         }).catch(err => console.warn('[voice-input] Failed to sync config with host', err));
       };
 
-      return h('div', { className: 'dsh-vr-container' + (liveToolbarActive ? ' dsh-vr-container-live' : '') },
+      return h('div', { ref: containerRef, className: 'dsh-vr-container' + (liveToolbarActive ? ' dsh-vr-container-live' : '') },
         h('style', null, STYLES),
 
         // Centered Modal Dialog for Settings

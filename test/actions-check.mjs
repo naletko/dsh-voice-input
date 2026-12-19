@@ -483,6 +483,16 @@ async function runLiveScenario() {
 	check("live: the recorder expands the toolbar activity", activityChanges.includes(true), JSON.stringify(activityChanges));
 	check("live: the capsule does not cover the composer", runtime.tree(host) === null);
 	check("live: an inline control bar is rendered in the toolbar", inlineBar !== null && /dsh-vr-live-inline/.test(source), classes.join(" | ").slice(0, 250));
+	const liveContainerCss = source.match(/\.dsh-vr-container\.dsh-vr-container-live\s*\{([^}]*)\}/)?.[1] ?? "";
+	check("live: the activity container fills the composer row as a flex item",
+		/display:\s*flex/.test(liveContainerCss) && /width:\s*100%/.test(liveContainerCss),
+		liveContainerCss.replace(/\s+/g, " ").slice(0, 220));
+	check("live: the host send/stop buttons are hidden while the voice bar owns the row",
+		/\[data-dsh-vr-live-owner\]\s*>\s*button\s*\{[^}]*display:\s*none/.test(source));
+	check("live: the recorder marks the host trailing group and clears the mark on cleanup",
+		/ref: containerRef/.test(source)
+		&& /owner\.setAttribute\('data-dsh-vr-live-owner'/.test(source)
+		&& /owner\.removeAttribute\('data-dsh-vr-live-owner'\)/.test(source));
 
 	const frame = new Float32Array(4096);
 	frame.fill(0.25);

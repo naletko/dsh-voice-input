@@ -188,6 +188,13 @@ against the `upstream` remote shows exactly what changed.
    rendered and the composer card keeps its normal visible editor; the wave and
    pause/stop/send controls move into an inline expanded toolbar activity.
    Discard, finish and send use the same functions in both layouts.
+   In live mode the bar fills that activity row from edge to edge
+   (`display: flex; width: 100%`); the inline-flex container used to
+   shrink-wrap to the canvas's intrinsic width. The recorder also marks the
+   host's trailing button group, so the host's own send/stop buttons are
+   hidden while the voice bar owns the row — only the bar's X, pause, stop and
+   send remain visible and clickable, and the right-hand submit cannot fire
+   mid-dictation.
 
    If the live socket fails, the provisional text is removed and the complete
    MediaRecorder backup is sent through the original `/transcribe` path. For an

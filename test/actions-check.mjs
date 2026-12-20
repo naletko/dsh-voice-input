@@ -73,6 +73,13 @@ globalThis.fetch = (url, options = {}) => {
 		const handled = fetchHandler(String(url), options);
 		if (handled !== undefined) return Promise.resolve(handled);
 	}
+	if (String(url).includes("/api/voice-input/duck/")) {
+		return Promise.resolve({
+			ok: true,
+			status: 200,
+			json: async () => ({ ok: true, active: String(url).endsWith("/start") })
+		});
+	}
 	if (String(url).includes("/transcribe")) {
 		return Promise.resolve({
 			ok: true,
@@ -289,6 +296,7 @@ async function waitFor(predicate, label, runtime) {
 
 async function runScenario(label, actionTitle) {
 	const runtime = createRuntime();
+	fetchCalls.length = 0;
 	globalThis.__voiceModuleReact = runtime.react;
 	const client = globalThis.__voiceModule.factory((id) => {
 		if (id === "react") return runtime.react;
@@ -365,6 +373,11 @@ async function runScenario(label, actionTitle) {
 		check(`${label}: insertion happens before submission`, insertIndex >= 0 && insertIndex < submitIndex, JSON.stringify(calls));
 	}
 	check(`${label}: the audio was sent to the transcribe route`, fetchCalls.some((url) => url.includes("/api/voice-input/transcribe")), fetchCalls.join(", "));
+	await waitFor(() => fetchCalls.some((url) => url.includes("/api/voice-input/duck/start"))
+		&& fetchCalls.some((url) => url.includes("/api/voice-input/duck/stop")), "duck start and stop", runtime);
+	check(`${label}: recording asks the host to duck other audio`, fetchCalls.some((url) => url.includes("/api/voice-input/duck/start")), fetchCalls.join(", "));
+	check(`${label}: finishing restores the other audio`, fetchCalls.findIndex((url) => url.includes("/api/voice-input/duck/stop"))
+		> fetchCalls.findIndex((url) => url.includes("/api/voice-input/duck/start")), fetchCalls.join(", "));
 	check(`${label}: no runtime errors`, runtime.errors.length === 0, runtime.errors.map(String).join("; "));
 }
 
@@ -376,6 +389,7 @@ await runScenario("send", "Transcribe and send");
 
 async function runLiveScenario() {
 	const runtime = createRuntime();
+	fetchCalls.length = 0;
 	globalThis.__voiceModuleReact = runtime.react;
 	const client = globalThis.__voiceModule.factory((id) => {
 		if (id === "react") return runtime.react;
@@ -516,6 +530,11 @@ async function runLiveScenario() {
 	check("live: finishing used the live endpoint", liveFetchCalls.some(([url]) => url.includes("/api/voice-input/live/finish")));
 	check("live: stop action did not submit the message", !calls.some(([name]) => name === "submit"), JSON.stringify(calls.map((c) => c[0])));
 	check("live: no batch /transcribe request was needed", !liveFetchCalls.some(([url]) => url.includes("/api/voice-input/transcribe")), liveFetchCalls.map(([url]) => url).join(", "));
+	await waitFor(() => liveFetchCalls.some(([url]) => url.includes("/api/voice-input/duck/start"))
+		&& liveFetchCalls.some(([url]) => url.includes("/api/voice-input/duck/stop")), "live duck start and stop", runtime);
+	const liveDuckStart = liveFetchCalls.findIndex(([url]) => url.includes("/api/voice-input/duck/start"));
+	const liveDuckStop = liveFetchCalls.findIndex(([url]) => url.includes("/api/voice-input/duck/stop"));
+	check("live: recording ducks other audio and finishing restores it", liveDuckStart >= 0 && liveDuckStop > liveDuckStart, liveFetchCalls.map(([url]) => url).join(", "));
 	check("live: no runtime errors", runtime.errors.length === 0, runtime.errors.map(String).join("; "));
 	fetchHandler = null;
 }
@@ -613,11 +632,17 @@ async function runLiveFallbackScenario() {
 	check("live failure: toolbar expansion is released", activityChanges.includes(true) && activityChanges.at(-1) === false, JSON.stringify(activityChanges));
 	check("live failure: the normal overlay capsule returns while recording continues", actionsOf(runtime.tree(host))?.some((action) => action.title === "Transcribe and insert") === true);
 	check("live failure: the dead live session is cancelled", cancelRequests >= 1, String(cancelRequests));
+	await waitFor(() => fetchCalls.some((url) => url.includes("/api/voice-input/duck/start")), "fallback duck start", runtime);
+	check("live failure: the backup recording stays ducked after the live leg fails",
+		fetchCalls.some((url) => url.includes("/api/voice-input/duck/start"))
+		&& !fetchCalls.some((url) => url.includes("/api/voice-input/duck/stop")), fetchCalls.join(", "));
 
 	const stop = actionsOf(runtime.tree(host)).find((action) => action.title === "Transcribe and insert");
 	stop.onClick();
 	await waitFor(() => editor.draft === "Заметка: " + transcript, "batch fallback insertion", runtime);
 	check("live failure: stopping sends the backup through the batch /transcribe path", fetchCalls.some((url) => url.includes("/api/voice-input/transcribe")), fetchCalls.join(", "));
+	await waitFor(() => fetchCalls.some((url) => url.includes("/api/voice-input/duck/stop")), "fallback duck stop", runtime);
+	check("live failure: stopping the backup restores other audio", fetchCalls.some((url) => url.includes("/api/voice-input/duck/stop")), fetchCalls.join(", "));
 	check("live failure: the backup transcript lands in the draft without a duplicate prefix", editor.draft === "Заметка: " + transcript, editor.draft);
 	check("live failure: stop did not submit", !calls.some(([name]) => name === "submit"));
 	check("live failure: no runtime errors", runtime.errors.length === 0, runtime.errors.map(String).join("; "));

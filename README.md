@@ -241,6 +241,42 @@ against the `upstream` remote shows exactly what changed.
    the settings form with mock data, for a quick look without touching DSH; the
    plugin's own `WaveStrip` and form remain the authoritative code.
 
+6. **Automatic playback ducking while recording** (on by default, switch in the
+   plugin settings: **Quiet other apps while recording**). As soon as the
+   microphone is live, system playback volume is lowered to 15% of its original
+   value. Music, video, calls and browser audio therefore fall quiet without
+   being paused or closed; DSH's own notification sounds use the same output and
+   drop too. The original value returns when recording is stopped or discarded.
+   Pausing a recording keeps it ducked. The client serializes its duck/restore
+   requests through one promise chain, so a fast start→stop can never leave a
+   late-starting duck behind. The fallback from failed live dictation to the
+   backup recording deliberately keeps the duck active.
+
+   The host owns one helper child process per recording and exposes
+   `GET /duck/status` plus `POST /duck/start` and `/duck/stop` under
+   `/api/voice-input`. The configuration field is `duckOthers`; the factor and
+   the safety ceiling are in `duck.js` (`DUCK_FACTOR = 0.15`, `DUCK_MAX_MS = 15
+   min`). The helpers receive `restore` on stdin at the normal stop. If the host
+   dies, its end of the stdin pipe closes, the helper sees EOF and restores the
+   original value anyway; the host's process-exit handler is a second safety
+   net, and the 15-minute ceiling bounds an abandoned recording.
+
+   - **Windows:** `windows/VoiceDuck.exe` (source in `VoiceDuck.cs`, rebuilt by
+     `windows/build-duck.ps1` with the .NET Framework 4.x C# compiler) talks to
+     the default playback endpoint through the Core Audio COM interfaces
+     `IMMDeviceEnumerator` → `IMMDevice` → `IAudioEndpointVolume`, reads
+     `GetMasterVolumeLevelScalar`, writes `SetMasterVolumeLevelScalar(original ×
+     0.15)`, and restores the exact float. It uses the console subsystem on
+     purpose because the host controls its lifetime through stdin/stdout.
+   - **macOS:** `mac/voice-duck.sh` runs with the built-in `/bin/sh` and
+     `osascript`. It reads `output volume` and `output muted` from `get volume
+     settings`, writes the rounded 15% integer through `set volume output
+     volume`, and restores it in an EXIT trap. Already muted or already at
+     minimum/1% is left untouched. No compiler, Homebrew or extra permission is
+     needed. `test/duck-check.mjs` verifies the helper protocol with a fake
+     process; the real `VoiceDuck.exe`/Core Audio path was exercised on this
+     Windows machine, including EOF restoration.
+
 Verification ships in `test/`, runs on plain Node and needs no network or
 credential:
 
@@ -249,6 +285,7 @@ node test/settings-check.mjs   # slots, composer, bar structure, form styling, r
 node test/actions-check.mjs    # stop inserts only; arrow sends; live interim/final replace in the draft
 node test/stream-check.mjs     # batch streaming parsing and legacy cumulative events
 node test/live-check.mjs       # replayed xAI live events, live relay routes, socket diagnostics, HTTPS fallback
+node test/duck-check.mjs       # duck controls, helper protocol, start/stop ordering, host routes and the setting
 node test/metadata-check.mjs   # the card's title, description and icon contract
 ```
 

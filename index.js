@@ -1,6 +1,7 @@
 // Host service for Voice Input plugin (dsh-voice-input)
 import fs from 'node:fs';
 import path from 'node:path';
+import { DuckController, DUCK_FACTOR } from './duck.js';
 
 export const inject = ['webServer'];
 
@@ -494,8 +495,12 @@ export function apply(ctx, config) {
     // Live dictation is the default for xAI: interim text is shown in the
     // composer while the recording is still being written. The settings page
     // can turn it off to keep the original transcribe-on-stop behaviour.
-    liveStreaming: diskConfig.liveStreaming !== false
+    liveStreaming: diskConfig.liveStreaming !== false,
+    // Lower the default playback volume while the microphone is recording.
+    duckOthers: diskConfig.duckOthers !== false
   };
+  const duckNote = makeNote(config?.debugLog || diskConfig.debugLog);
+  const duck = config?.duckController || new DuckController({ logger: (line) => duckNote('[duck] ' + line) });
 
   const parseJsonBody = (req) => new Promise((resolve, reject) => {
     let body = '';
@@ -600,7 +605,7 @@ export function apply(ctx, config) {
   };
 
   ctx.effect(() => {
-    return ctx.webServer.register({
+    const dispose = ctx.webServer.register({
       kind: 'prefix',
       path: '/api/voice-input',
       handler: async (req, res) => {
@@ -630,10 +635,32 @@ export function apply(ctx, config) {
               if (body.apiKey !== undefined) currentConfig.apiKey = String(body.apiKey).trim();
               if (body.model !== undefined) currentConfig.model = String(body.model).trim();
               if (body.liveStreaming !== undefined) currentConfig.liveStreaming = Boolean(body.liveStreaming);
+              if (body.duckOthers !== undefined) currentConfig.duckOthers = Boolean(body.duckOthers);
               saveDiskConfig(currentConfig);
               sendJson(res, 200, { ok: true, config: currentConfig });
               return;
             }
+          }
+
+          // Playback ducking. The browser calls these around every recording,
+          // live or batch. The host owns the helper process and its restore.
+          if (pathname === '/api/voice-input/duck/status' && req.method === 'GET') {
+            sendJson(res, 200, { ok: true, enabled: currentConfig.duckOthers !== false, ...duck.status() });
+            return;
+          }
+          if (pathname === '/api/voice-input/duck/start' && req.method === 'POST') {
+            if (currentConfig.duckOthers === false) {
+              sendJson(res, 200, { ok: true, active: false, skipped: true, reason: 'disabled' });
+              return;
+            }
+            const result = await duck.start(DUCK_FACTOR);
+            sendJson(res, result.ok ? 200 : 502, result);
+            return;
+          }
+          if (pathname === '/api/voice-input/duck/stop' && req.method === 'POST') {
+            const result = await duck.stop();
+            sendJson(res, result.ok ? 200 : 502, result);
+            return;
           }
 
           // Live dictation relay. The browser posts PCM16 frames in small
@@ -969,5 +996,12 @@ export function apply(ctx, config) {
         }
       }
     });
+    return () => {
+      try {
+        const stopping = duck.stop();
+        if (stopping && typeof stopping.catch === 'function') stopping.catch(() => {});
+      } catch (e) {}
+      if (typeof dispose === 'function') dispose();
+    };
   });
 }

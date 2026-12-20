@@ -98,6 +98,7 @@ for (const label of ["Provider API Base URL", "API Key", "Model ID"]) {
 	check(`form shows ${label}`, tree.text.includes(label));
 }
 check("form shows the live dictation switch", tree.text.includes("Live dictation while recording"));
+check("form shows the audio ducking switch", tree.text.includes("Quiet other apps while recording"));
 
 // The form uses the plugin's own DSH-styled field classes, not the old modal ones.
 const formElements = [];
@@ -108,8 +109,8 @@ const formElements = [];
 	for (const child of node.children ?? []) walkForm(child);
 })(rendered);
 const formClasses = formElements.map((element) => element.props.className).filter(Boolean);
-const liveToggle = formElements.find((element) => element.props.className === "dsh-vr-toggle-input" && element.props.type === "checkbox");
-check("live dictation is on by default", liveToggle !== undefined && liveToggle.props.checked === true);
+const settingToggles = formElements.filter((element) => element.props.className === "dsh-vr-toggle-input" && element.props.type === "checkbox");
+check("live dictation and audio ducking are both on by default", settingToggles.length === 2 && settingToggles.every((element) => element.props.checked === true), String(settingToggles.length));
 check("form is a dsh-vr-form container", formClasses.includes("dsh-vr-form"), formClasses.slice(0, 6).join(" | "));
 check("each field uses the styled input", formClasses.filter((name) => name === "dsh-vr-field-input").length === 3, String(formClasses.filter((name) => name === "dsh-vr-field-input").length));
 check("the old modal classes are gone from the form", !formClasses.some((name) => /dsh-vr-input|dsh-vr-modal-btn/.test(name)), formClasses.join(" | "));

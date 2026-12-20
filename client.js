@@ -13,7 +13,9 @@ window.__ModuleLoader__.load({
       model: 'gemini-3.8-flash-high',
       // Live dictation is the default for xAI WebSocket providers. Turning
       // this off restores the original record-then-transcribe flow.
-      liveStreaming: true
+      liveStreaming: true,
+      // Lower system playback volume while any voice recording is running.
+      duckOthers: true
     };
 
     const STORAGE_KEY = 'dsh_voice_input_config';
@@ -27,7 +29,8 @@ window.__ModuleLoader__.load({
             url: parsed.url || DEFAULT_CONFIG.url,
             apiKey: parsed.apiKey || DEFAULT_CONFIG.apiKey,
             model: parsed.model || DEFAULT_CONFIG.model,
-            liveStreaming: parsed.liveStreaming !== false
+            liveStreaming: parsed.liveStreaming !== false,
+            duckOthers: parsed.duckOthers !== false
           };
         }
       } catch (e) {}
@@ -928,7 +931,8 @@ window.__ModuleLoader__.load({
               url: data.config.url || '',
               apiKey: data.config.apiKey || '',
               model: data.config.model || DEFAULT_CONFIG.model,
-              liveStreaming: data.config.liveStreaming !== false
+              liveStreaming: data.config.liveStreaming !== false,
+              duckOthers: data.config.duckOthers !== false
             };
             setDraft(merged);
             saveConfig(merged);
@@ -942,7 +946,8 @@ window.__ModuleLoader__.load({
           url: String(draft.url || '').trim().replace(/\/+$/, ''),
           apiKey: String(draft.apiKey || '').trim(),
           model: String(draft.model || '').trim() || DEFAULT_CONFIG.model,
-          liveStreaming: draft.liveStreaming !== false
+          liveStreaming: draft.liveStreaming !== false,
+          duckOthers: draft.duckOthers !== false
         };
         setDraft(next);
         saveConfig(next);
@@ -1024,6 +1029,22 @@ window.__ModuleLoader__.load({
             )
           )
         ),
+        h('div', { className: 'dsh-vr-field' },
+          h('label', { className: 'dsh-vr-toggle' },
+            h('input', {
+              className: 'dsh-vr-toggle-input',
+              type: 'checkbox',
+              checked: draft.duckOthers !== false,
+              onChange: (e) => setDraft({ ...draft, duckOthers: e.target.checked })
+            }),
+            h('span', { className: 'dsh-vr-toggle-copy' },
+              h('span', { className: 'dsh-vr-toggle-title' }, 'Quiet other apps while recording'),
+              h('span', { className: 'dsh-vr-toggle-hint' },
+                'Lowers system playback volume to 15% while the microphone is recording. '
+                + 'The original volume is restored on stop, discard, or if DSH closes.')
+            )
+          )
+        ),
         h('div', { className: 'dsh-vr-form-actions' },
           h('button', { className: 'dsh-vr-action dsh-vr-action-primary', onClick: save }, 'Save'),
           h('button', { className: 'dsh-vr-action', onClick: () => setDraft({ ...DEFAULT_CONFIG }) }, 'Reset Defaults'),
@@ -1039,7 +1060,7 @@ window.__ModuleLoader__.load({
 
     /** Slot renderer for the plugin page: a one-liner on the card, the form on the page. */
     function VoiceProviderSettingsSlot({ view }) {
-      if (view === 'summary') return 'Provider URL, API key, model and live dictation';
+      if (view === 'summary') return 'Provider, live dictation and audio ducking';
       return h(VoiceProviderSettings);
     }
 
@@ -1337,10 +1358,28 @@ window.__ModuleLoader__.load({
       const liveRef = useRef(null);
       const containerRef = useRef(null);
       const inputActionsRef = useRef(inputActions);
+      const duckRef = useRef({ wanted: false, chain: Promise.resolve() });
 
       useEffect(() => {
         inputActionsRef.current = inputActions;
       }, [inputActions]);
+
+      // Playback ducking is a host-side helper. Requests are serialized and
+      // coalesced here so pressing stop immediately after start cannot let the
+      // late-starting duck outlive the recording.
+      const requestDuck = (active) => {
+        const state = duckRef.current;
+        if (state.wanted === active) return state.chain;
+        state.wanted = active;
+        state.chain = state.chain.then(async () => {
+          try {
+            await fetch(`/api/voice-input/duck/${active ? 'start' : 'stop'}`, { method: 'POST' });
+          } catch (e) {
+            console.warn('[voice-recorder] Audio ducking request failed', e);
+          }
+        });
+        return state.chain;
+      };
 
       // Only live dictation expands the toolbar activity: it shows its compact
       // controls there while leaving the real composer input visible and usable.
@@ -1385,7 +1424,8 @@ window.__ModuleLoader__.load({
                   url: serverConfig.url || prev.url || '',
                   apiKey: serverConfig.apiKey || prev.apiKey || '',
                   model: serverConfig.model || prev.model || 'gemini-3.8-flash-high',
-                  liveStreaming: serverConfig.liveStreaming !== false
+                  liveStreaming: serverConfig.liveStreaming !== false,
+                  duckOthers: serverConfig.duckOthers !== false
                 };
                 saveConfig(merged);
                 return merged;
@@ -1477,6 +1517,7 @@ window.__ModuleLoader__.load({
         recordedChunksRef.current = [];      }, []);
 
       const cleanupAll = useCallback(() => {
+        requestDuck(false);
         const live = liveRef.current;
         if (live) {
           liveRef.current = null;
@@ -1872,6 +1913,8 @@ window.__ModuleLoader__.load({
 
           recorder.start(250);
           setMode('recording');
+          const latest = loadSavedConfig();
+          if (latest.duckOthers !== false) requestDuck(true);
 
           timerRef.current = setInterval(() => {
             setRecordSeconds(sec => sec + 1);
@@ -1880,7 +1923,6 @@ window.__ModuleLoader__.load({
           // Live dictation is the default for WebSocket providers. The
           // MediaRecorder above keeps running as the full-quality backup; the
           // Web Audio branch below only feeds PCM16 to the live relay.
-          const latest = loadSavedConfig();
           if (latest.liveStreaming !== false && /^wss?:\/\//i.test(String(latest.url || '').trim())) {
             let live = null;
             try {
@@ -1903,6 +1945,7 @@ window.__ModuleLoader__.load({
             }
           }
         } catch (err) {
+          requestDuck(false);
           console.error('[voice-recorder] Failed to start microphone', err);
           const isPerm = err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError' || String(err).includes('Permission denied');
           setIsPermissionError(isPerm);
@@ -1999,6 +2042,7 @@ window.__ModuleLoader__.load({
       // stop button (insert into the draft for review before sending) and the
       // arrow button (insert and submit the message right away).
       const finishBatchRecording = async (sendAfterInsert, providedBlob = null) => {
+        requestDuck(false);
         cleanupAudioPlayer();
         setErrorMsg('');
         setIsPermissionError(false);
@@ -2138,6 +2182,7 @@ window.__ModuleLoader__.load({
       const finishLiveRecording = async (sendAfterInsert) => {
         const session = liveRef.current;
         if (!session) return;
+        requestDuck(false);
         cleanupAudioPlayer();
         setErrorMsg('');
         setIsPermissionError(false);
@@ -2260,7 +2305,8 @@ window.__ModuleLoader__.load({
                   url: serverConfig.url || config.url || '',
                   apiKey: serverConfig.apiKey || config.apiKey || '',
                   model: serverConfig.model || config.model || 'gemini-3.8-flash-high',
-                  liveStreaming: serverConfig.liveStreaming !== false
+                  liveStreaming: serverConfig.liveStreaming !== false,
+                  duckOthers: serverConfig.duckOthers !== false
                 };
               setConfig(merged);
               setTempConfig(merged);

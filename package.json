@@ -1,7 +1,7 @@
 {
   "name": "dsh-voice-input",
-  "version": "1.3.0",
-  "description": "Voice input for DeepSeek Harness: live dictation into the visible composer while recording, a recording backup, transcript insertion or immediate sending. Works with xAI Grok STT and OpenAI-compatible transcription endpoints.",
+  "version": "1.4.0",
+  "description": "Voice input for DeepSeek Harness: live dictation into the visible composer while recording, a recording backup, automatic ducking of other audio, transcript insertion or immediate sending. Works with xAI Grok STT and OpenAI-compatible transcription endpoints.",
   "icon": "./icon.svg",
   "author": "Alex Naletko",
   "contributors": [

@@ -20,6 +20,89 @@ window.__ModuleLoader__.load({
 
     const STORAGE_KEY = 'dsh_voice_input_config';
 
+    // Stop a recording that has gone quiet. Both the microphone level and new
+    // transcript text count as activity, so the tail of an utterance can still
+    // be recognised after the speaker has stopped talking.
+    const SILENCE_STOP_MS = 15000;
+    const VOICE_ACTIVITY_RMS = 0.01;
+    const INACTIVITY_POLL_MS = 250;
+
+    function audioRms(samples) {
+      if (!samples || samples.length === 0) return 0;
+      let sum = 0;
+      for (let index = 0; index < samples.length; index++) {
+        const value = samples[index] || 0;
+        sum += value * value;
+      }
+      return Math.sqrt(sum / samples.length);
+    }
+
+    function isAudibleFrame(samples) {
+      return audioRms(samples) >= VOICE_ACTIVITY_RMS;
+    }
+
+    /**
+     * Wall-clock inactivity guard. It is deliberately independent of React
+     * state and of MediaRecorder: the microphone meter feeds it on every audio
+     * block and the live relay feeds it whenever it produces new text.
+     * `Date.now()` makes a sleeping machine look idle immediately on wake.
+     */
+    function createInactivityGuard(timeoutMs = SILENCE_STOP_MS) {
+      let watching = false;
+      let paused = false;
+      let expired = false;
+      let lastSoundAt = 0;
+      let lastRecognizedAt = 0;
+      let heardSound = false;
+      let hadRecognition = false;
+
+      return {
+        start(now = Date.now()) {
+          watching = true;
+          paused = false;
+          expired = false;
+          heardSound = false;
+          hadRecognition = false;
+          lastSoundAt = now;
+          lastRecognizedAt = now;
+        },
+        // Keep `expired` until the next start: an already-expired guard makes
+        // late/queued audio and transcript responses no-ops.
+        stop() {
+          watching = false;
+          paused = false;
+        },
+        pause() {
+          if (watching && !expired) paused = true;
+        },
+        resume(now = Date.now()) {
+          if (!watching || expired) return;
+          paused = false;
+          lastSoundAt = now;
+          lastRecognizedAt = now;
+        },
+        sound(now = Date.now()) {
+          if (!watching || paused || expired) return;
+          heardSound = true;
+          lastSoundAt = now;
+        },
+        recognition(now = Date.now()) {
+          if (!watching || paused || expired) return;
+          hadRecognition = true;
+          lastRecognizedAt = now;
+        },
+        /** True once, when the last activity is at least `timeoutMs` old. */
+        check(now = Date.now()) {
+          if (!watching || paused || expired) return false;
+          if (now - Math.max(lastSoundAt, lastRecognizedAt) < timeoutMs) return false;
+          expired = true;
+          return true;
+        },
+        isExpired() { return expired; },
+        status() { return { heardSound, hadRecognition, watching, paused, expired }; }
+      };
+    }
+
     function loadSavedConfig() {
       try {
         const item = window.localStorage.getItem(STORAGE_KEY);
@@ -1359,6 +1442,11 @@ window.__ModuleLoader__.load({
       const containerRef = useRef(null);
       const inputActionsRef = useRef(inputActions);
       const duckRef = useRef({ wanted: false, chain: Promise.resolve() });
+      const inactivityRef = useRef(null);
+      if (!inactivityRef.current) inactivityRef.current = createInactivityGuard(SILENCE_STOP_MS);
+      const inactivityTimerRef = useRef(null);
+      const meterProcessorRef = useRef(null);
+      const finishRecordingRef = useRef(null);
 
       useEffect(() => {
         inputActionsRef.current = inputActions;
@@ -1498,7 +1586,46 @@ window.__ModuleLoader__.load({
         setPlaybackCurrentTime(0);
       }, []);
 
+      const stopInactivityWatch = () => {
+        if (inactivityTimerRef.current !== null) {
+          clearInterval(inactivityTimerRef.current);
+          inactivityTimerRef.current = null;
+        }
+        inactivityRef.current.stop();
+      };
+
+      /**
+       * Mark the guard expired immediately, then run the async finalization
+       * outside the current job. That matters when recognition itself finds the
+       * timeout: finalization awaits the upload chain that produced the event.
+       */
+      function checkInactivity(now = Date.now()) {
+        const guard = inactivityRef.current;
+        if (guard.isExpired()) return true;
+        if (!guard.check(now)) return false;
+        const finish = finishRecordingRef.current;
+        const snapshot = guard.status();
+        if (finish) {
+          queueMicrotask(() => {
+            if (guard.isExpired()) {
+              finish(false, { automatic: true, hadSound: snapshot.heardSound, hadRecognition: snapshot.hadRecognition });
+            }
+          });
+        }
+        return true;
+      }
+
+      /** Count one microphone block as activity when it is above the noise floor. */
+      function observeAudioFrame(input, now = Date.now()) {
+        const guard = inactivityRef.current;
+        if (guard.isExpired()) return false;
+        if (checkInactivity(now)) return false;
+        if (isAudibleFrame(input)) guard.sound(now);
+        return true;
+      }
+
       const cleanupRecorder = useCallback(() => {
+        stopInactivityWatch();
         if (timerRef.current) {
           clearInterval(timerRef.current);
           timerRef.current = null;
@@ -1514,7 +1641,8 @@ window.__ModuleLoader__.load({
           mediaStreamRef.current = null;
         }
         detachMeter();
-        recordedChunksRef.current = [];      }, []);
+        recordedChunksRef.current = [];
+      }, []);
 
       const cleanupAll = useCallback(() => {
         requestDuck(false);
@@ -1561,6 +1689,26 @@ window.__ModuleLoader__.load({
           sink.connect(audioContext.destination);
           audioContextRef.current = audioContext;
           analyserRef.current = analyser;
+          // The analyser only paints the wave. This second, silent branch
+          // reports every captured block to the inactivity guard, in live,
+          // batch and fallback recordings alike.
+          try {
+            if (typeof audioContext.createScriptProcessor === 'function') {
+              const meter = audioContext.createScriptProcessor(4096, 1, 1);
+              meter.onaudioprocess = (event) => {
+                if (analyserRef.current !== analyser) return;
+                try {
+                  const input = event.inputBuffer.getChannelData(0);
+                  if (input && input.length > 0) observeAudioFrame(input);
+                } catch (error) {}
+              };
+              source.connect(meter);
+              meter.connect(sink);
+              meterProcessorRef.current = meter;
+            }
+          } catch (meterError) {
+            console.warn('[voice-recorder] Inactivity meter unavailable', meterError);
+          }
         } catch (error) {
           console.warn('[voice-recorder] Live level meter unavailable', error);
           analyserRef.current = null;
@@ -1570,6 +1718,13 @@ window.__ModuleLoader__.load({
       /** Release the analyser so the strip stops following the microphone. */
       const detachMeter = () => {
         analyserRef.current = null;
+        if (meterProcessorRef.current) {
+          try {
+            meterProcessorRef.current.onaudioprocess = null;
+            meterProcessorRef.current.disconnect();
+          } catch (e) {}
+          meterProcessorRef.current = null;
+        }
         if (audioContextRef.current) {
           audioContextRef.current.close().catch(() => {});
           audioContextRef.current = null;
@@ -1735,11 +1890,20 @@ window.__ModuleLoader__.load({
 
       const liveStateUrl = (session) => `/api/voice-input/live/state?sid=${encodeURIComponent(session.id)}`;
 
+      /** New transcript text (even a changed interim) is activity too. */
+      const noteLiveTranscript = (session, data) => {
+        const text = typeof data.text === 'string' ? data.text.trim() : '';
+        if (!text || text === session.lastRecognizedText) return false;
+        session.lastRecognizedText = text;
+        inactivityRef.current.recognition();
+        return true;
+      };
+
       const sendLiveAudio = (session, samples) => {
-        if (!session || session.stopped || session.streamError) return;
+        if (!session || session.stopped || session.streamError || inactivityRef.current.isExpired()) return;
         const bytes = new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength).slice();
         session.upload = session.upload.then(async () => {
-          if (session.stopped || session.streamError) return;
+          if (session.stopped || session.streamError || inactivityRef.current.isExpired()) return;
           let res;
           let data = {};
           try {
@@ -1749,36 +1913,43 @@ window.__ModuleLoader__.load({
               body: bytes
             });
             try { data = await res.json(); } catch (e) {}
-            if (session.stopped || session.streamError) return;
+            if (session.stopped || session.streamError || inactivityRef.current.isExpired()) return;
             if (!res.ok || !data.ok) throw new Error((data && data.error) || `Live transcription HTTP ${res.status}`);
+            // Do not let a result that arrives after a long gap revive an
+            // already-idle recording. The guard expires synchronously; the
+            // finalization it schedules runs in the next microtask.
+            if (checkInactivity()) return;
+            noteLiveTranscript(session, data);
             if (typeof data.text === 'string' && data.text.trim() !== '') {
               if (!applyLiveInsertion(session, data.text, data.revision)) {
                 fallbackFromLive(session, new Error('The composer did not accept the live transcript'));
               }
             }
           } catch (error) {
-            if (session.stopped) return;
+            if (session.stopped || inactivityRef.current.isExpired()) return;
             fallbackFromLive(session, error);
           }
         });
       };
 
       const pollLive = async (session) => {
-        if (!session || session.stopped || session.polling || session.streamError) return;
+        if (!session || session.stopped || session.polling || session.streamError || inactivityRef.current.isExpired()) return;
         session.polling = true;
         try {
           const res = await fetch(liveStateUrl(session));
           let data = {};
           try { data = await res.json(); } catch (e) {}
-          if (session.stopped) return;
+          if (session.stopped || inactivityRef.current.isExpired()) return;
           if (!res.ok || !data.ok) throw new Error((data && data.error) || `Live transcription HTTP ${res.status}`);
+          if (checkInactivity()) return;
+          noteLiveTranscript(session, data);
           if (typeof data.text === 'string' && data.text.trim() !== '') {
             if (!applyLiveInsertion(session, data.text, data.revision)) {
               fallbackFromLive(session, new Error('The composer did not accept the live transcript'));
             }
           }
         } catch (error) {
-          if (!session.stopped) {
+          if (!session.stopped && !inactivityRef.current.isExpired()) {
             fallbackFromLive(session, error);
           }
         } finally {
@@ -1806,6 +1977,7 @@ window.__ModuleLoader__.load({
           revision: -1,
           upload: Promise.resolve(),
           displayedText: '',
+          lastRecognizedText: '',
           anchor: null,
           stopped: false,
           fallbackStarted: false,
@@ -1853,6 +2025,10 @@ window.__ModuleLoader__.load({
           try {
             const input = event.inputBuffer.getChannelData(0);
             if (!input || input.length === 0) return;
+            // Check the wall clock before touching this block. On wake from
+            // sleep a new loud block must end the abandoned recording, not
+            // restart its countdown or upload itself as fresh speech.
+            if (!observeAudioFrame(input)) return;
             sendLiveAudio(session, pcm16FromFloat32(input, session.sampleRate, 16000));
           } catch (error) {
             session.streamError = error;
@@ -1913,6 +2089,9 @@ window.__ModuleLoader__.load({
 
           recorder.start(250);
           setMode('recording');
+          stopInactivityWatch();
+          inactivityRef.current.start(Date.now());
+          inactivityTimerRef.current = setInterval(() => { checkInactivity(); }, INACTIVITY_POLL_MS);
           const latest = loadSavedConfig();
           if (latest.duckOthers !== false) requestDuck(true);
 
@@ -1945,6 +2124,7 @@ window.__ModuleLoader__.load({
             }
           }
         } catch (err) {
+          stopInactivityWatch();
           requestDuck(false);
           console.error('[voice-recorder] Failed to start microphone', err);
           const isPerm = err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError' || String(err).includes('Permission denied');
@@ -1958,6 +2138,7 @@ window.__ModuleLoader__.load({
       const pauseRecording = () => {
         if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
           mediaRecorderRef.current.pause();
+          inactivityRef.current.pause();
           if (liveRef.current) liveRef.current.paused = true;
           if (timerRef.current) {
             clearInterval(timerRef.current);
@@ -1973,6 +2154,7 @@ window.__ModuleLoader__.load({
       const resumeRecording = () => {
         if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'paused') {
           mediaRecorderRef.current.resume();
+          inactivityRef.current.resume(Date.now());
           if (liveRef.current) liveRef.current.paused = false;
           if (mediaStreamRef.current) attachMeter(mediaStreamRef.current);
           timerRef.current = setInterval(() => {
@@ -2041,7 +2223,15 @@ window.__ModuleLoader__.load({
       // Send recording to backend proxy. `sendAfterInsert` chooses between the
       // stop button (insert into the draft for review before sending) and the
       // arrow button (insert and submit the message right away).
-      const finishBatchRecording = async (sendAfterInsert, providedBlob = null) => {
+      const finishBatchRecording = async (sendAfterInsert, providedBlob = null, options = {}) => {
+        const automatic = options && options.automatic === true;
+        stopInactivityWatch();
+        // Silence from the very first block: simply close the microphone and
+        // restore playback volume. There is nothing worth sending upstream.
+        if (automatic && !options.hadSound && !options.hadRecognition) {
+          cleanupAll();
+          return;
+        }
         requestDuck(false);
         cleanupAudioPlayer();
         setErrorMsg('');
@@ -2053,7 +2243,7 @@ window.__ModuleLoader__.load({
         if (providedBlob !== null) setAudioBlob(providedBlob);
 
         // If user clicked Send directly while still recording
-        if (providedBlob === null && (mode === 'recording' || mode === 'recording_paused') && mediaRecorderRef.current) {
+        if (providedBlob === null && mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
           if (timerRef.current) {
             clearInterval(timerRef.current);
             timerRef.current = null;
@@ -2179,9 +2369,11 @@ window.__ModuleLoader__.load({
        * MediaRecorder backup stays alive the whole time and is sent through the
        * original batch path if the live socket failed or produced nothing.
        */
-      const finishLiveRecording = async (sendAfterInsert) => {
+      const finishLiveRecording = async (sendAfterInsert, options = {}) => {
+        const automatic = options && options.automatic === true;
         const session = liveRef.current;
         if (!session) return;
+        stopInactivityWatch();
         requestDuck(false);
         cleanupAudioPlayer();
         setErrorMsg('');
@@ -2232,11 +2424,21 @@ window.__ModuleLoader__.load({
           const res = await fetch(`/api/voice-input/live/finish?sid=${encodeURIComponent(session.id)}`, { method: 'POST' });
           let data = {};
           try { data = await res.json(); } catch (e) {}
-          if (!res.ok || !data.ok) throw new Error((data && data.error) || `HTTP ${res.status}`);
-          finalText = (data.text || '').trim();
+          const returnedText = typeof data.text === 'string' ? data.text.trim() : '';
+          if (!res.ok || !data.ok) {
+            // A manual stop keeps the old behaviour: an error response is not
+            // treated as a final transcript, the backup recording covers it.
+            // An inactivity stop has no batch fallback, so it may keep the
+            // provider's best assembled text from such a response.
+            if (automatic) finalText = returnedText;
+            throw new Error((data && data.error) || `HTTP ${res.status}`);
+          }
+          finalText = returnedText;
         } catch (error) {
           finalError = error;
-          console.warn('[voice-recorder] Live finalization failed; using the backup recording', error);
+          // An automatic stop with no recognised text normally gets an empty
+          // final transcript from the provider; that is not a failure to show.
+          if (!automatic || session.displayedText) console.warn('[voice-recorder] Live finalization failed', error);
         }
 
         if (finalText && !session.stopped) {
@@ -2260,7 +2462,28 @@ window.__ModuleLoader__.load({
             setTimeout(() => { cleanupAll(); }, 2000);
             return;
           }
-          console.warn('[voice-recorder] Final live text could not replace the interim text; using the backup recording');
+          if (!automatic) console.warn('[voice-recorder] Final live text could not replace the interim text; using the backup recording');
+        }
+
+        // An inactivity stop is final. Keep the already recognised draft and
+        // release the microphone; never replay the backup through batch STT,
+        // which could revive a long abandoned recording.
+        if (automatic) {
+          liveRef.current = null;
+          session.stopped = true;
+          setLiveCapture(false);
+          if (!finalText) {
+            try { fetch(`/api/voice-input/live/cancel?sid=${encodeURIComponent(session.id)}`, { method: 'POST' }).catch(() => {}); } catch (e) {}
+          }
+          const kept = String(session.displayedText || '').trim();
+          if (kept) {
+            setStatusMsg(`✓ Inserted: "${kept.slice(0, 30)}${kept.length > 30 ? '...' : ''}"`);
+            setMode('success');
+            setTimeout(() => { cleanupAll(); }, 2000);
+          } else {
+            cleanupAll();
+          }
+          return;
         }
 
         // Fallback: remove the provisional text, then reuse the normal batch
@@ -2286,10 +2509,13 @@ window.__ModuleLoader__.load({
       // The stop control inserts into the draft; the arrow also submits. In
       // live mode the text is already in the draft, so only the final replace
       // (and optional submit) remains.
-      const finishRecording = async (sendAfterInsert) => {
-        if (liveRef.current) await finishLiveRecording(sendAfterInsert);
-        else await finishBatchRecording(sendAfterInsert);
+      const finishRecording = async (sendAfterInsert, options = {}) => {
+        if (liveRef.current) await finishLiveRecording(sendAfterInsert, options);
+        else await finishBatchRecording(sendAfterInsert, null, options);
       };
+      // The guard is created once, so it reaches finalization through this ref
+      // and always gets the handlers from the newest render.
+      finishRecordingRef.current = finishRecording;
 
       const insertRecording = () => finishRecording(false);
       const sendRecording = () => finishRecording(true);
@@ -2499,6 +2725,8 @@ window.__ModuleLoader__.load({
     }
 
     return {
+      // Read-only helpers for the offline checks; Cordis only uses apply/inject.
+      silence: Object.freeze({ SILENCE_STOP_MS, VOICE_ACTIVITY_RMS, INACTIVITY_POLL_MS, audioRms, isAudibleFrame, createInactivityGuard }),
       inject: ['slots'],
       apply(ctx) {
         ctx.slots.inject('conversation.input.activity', () => ctx.slots.register({

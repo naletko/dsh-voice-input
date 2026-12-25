@@ -13,6 +13,7 @@ A feature-rich, high-performance voice recording and transcription plugin for **
 - **Audio Playback & Review**: If transcription fails, the recording stays available with Play, Pause Playback, and Stop Playback controls.
 - **Discard / Cancel**: Discard the recording at any stage with a single click.
 - **Insert or Send**: The ringed stop button transcribes the recording and inserts the text into your conversation draft, ready for review before you send it. The blue arrow button transcribes, inserts, and sends the message immediately. The audio is converted to standard 16kHz mono WAV in the browser and forwarded to your configured provider.
+- **Automatic stop on silence**: a recording ends by itself after 15 seconds without audible input and without any newly recognised text. The transcript is left in the draft, never sent automatically.
 - **Draft Insertion**: Transcribed text is inserted at the current cursor position without discarding what you already typed.
 - **Custom Provider & Model Settings**:
   - Easily configure your **Provider API Base URL**, **API Key**, and **Model ID** directly from the UI via the ⚙ (gear) icon.
@@ -277,12 +278,44 @@ against the `upstream` remote shows exactly what changed.
      process; the real `VoiceDuck.exe`/Core Audio path was exercised on this
      Windows machine, including EOF restoration.
 
+7. **Automatic stop after 15 seconds without sound or new recognition**
+   (`client.js`, always on). The microphone stream feeds a silent level meter
+   next to the waveform analyser, so the same rule covers live dictation, an
+   HTTP provider, and a live socket that fell back to the backup recording.
+   Each 4096-sample block counts as sound only when its RMS reaches 1% of full
+   scale (`VOICE_ACTIVITY_RMS = 0.01`, about -40 dBFS); quieter background noise
+   and digital silence do not hold the recording open. Newly recognised text
+   also counts as activity, even when no new sound arrives: any changed
+   non-empty interim or final fragment restarts the window. The deadline is the
+   later of the last audible block and the last new transcript fragment.
+
+   The timeout is wall-clock based (`SILENCE_STOP_MS = 15000`). After a pause,
+   sleep or a throttled background tab, the first audio block or transcript
+   response is checked against that clock before it is accepted. If 15 seconds
+   have already passed, the stale recording is closed instead of letting a
+   wake-up burst restart it or upload itself as fresh speech. Manually pausing
+   suspends the countdown; resuming starts a fresh 15 seconds.
+
+   When live dictation times out, the microphone tracks and meter are closed
+   first. The already displayed transcript stays in the draft, the pending
+   `audio.done` finalization may replace it with the provider's complete final
+   text, and the playback volume is restored. The message is never submitted.
+   If the final replacement is unavailable, the last displayed interim is kept;
+   an automatic stop never sends the backup through batch transcription, so an
+   abandoned recording cannot be recognised later. A recording that contained
+   no sound and no recognised text at all simply returns to idle without a
+   request or an error toast. For a normal record-then-transcribe provider, or
+   a live fallback already running on the backup, an automatic stop finishes
+   the normal batch path and inserts its transcript; a completely silent
+   backup closes quietly without uploading.
+
 Verification ships in `test/`, runs on plain Node and needs no network or
 credential:
 
 ```
 node test/settings-check.mjs   # slots, composer, bar structure, form styling, render
 node test/actions-check.mjs    # stop inserts only; arrow sends; live interim/final replace in the draft
+node test/silence-check.mjs    # 15 s inactivity: sound/text restart, pause, sleep/wake, live and batch stop
 node test/stream-check.mjs     # batch streaming parsing and legacy cumulative events
 node test/live-check.mjs       # replayed xAI live events, live relay routes, socket diagnostics, HTTPS fallback
 node test/duck-check.mjs       # duck controls, helper protocol, start/stop ordering, host routes and the setting

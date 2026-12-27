@@ -2,6 +2,8 @@
 
 A feature-rich, high-performance voice recording and transcription plugin for **DeepSeek Harness (DSH)**. It places a clean microphone icon directly beside the model selector in your composer bar, allowing you to record, pause, listen back to your audio, and transcribe it into your message draft using any OpenAI-compatible API or multimodal model (such as `gemini-3.8-flash-high`).
 
+**Compatibility:** version 1.5.1 supports DSH `0.2.x`, `0.3.x` and `0.4.x` (`engines.dsh: >=0.2.0-rc.1 <0.5.0-0`) and is qualified against DSH `0.4.0-rc.1`. The package exports the canonical `./icon` resource alongside `./icon.svg`.
+
 ---
 
 ## ✨ Features
